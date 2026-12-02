@@ -60,3 +60,8 @@ jobs:
 
       - name: cargo test
         run: cargo test --workspace
+
+      - name: Security audit
+        run: |
+          cargo install cargo-audit --quiet
+          cargo audit
