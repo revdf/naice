@@ -1,0 +1,232 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version for packaging when not tagging (e.g. 0.1.0)"
+        required: false
+        default: ""
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            cross: false
+            archive: tar.gz
+
+          - name: linux-aarch64
+            os: ubuntu-22.04
+            target: aarch64-unknown-linux-gnu
+            cross: true
+            archive: tar.gz
+
+          - name: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            cross: false
+            archive: zip
+
+          - name: macos-x86_64
+            os: macos-13
+            target: x86_64-apple-darwin
+            cross: false
+            archive: tar.gz
+
+          - name: macos-aarch64
+            os: macos-14
+            target: aarch64-apple-darwin
+            cross: false
+            archive: tar.gz
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ github.event.inputs.version }}" ]]; then
+            VERSION="${{ github.event.inputs.version }}"
+            VERSION="${VERSION#v}"
+          else
+            VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Packaging version: ${VERSION}"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Python (PyO3)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Linux system packages
+        if: runner.os == 'Linux' && matrix.cross == false
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            python3-dev \
+            clang
+
+      - name: Install macOS Python headers
+        if: runner.os == 'macOS'
+        run: brew list python@3.12 >/dev/null 2>&1 || brew install python@3.12
+
+      - name: Install LLVM 19
+        if: matrix.cross == false
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "19"
+
+      - name: Export LLVM_SYS_190_PREFIX
+        if: matrix.cross == false
+        shell: bash
+        run: |
+          PREFIX="${LLVM_PATH:-}"
+          if [[ -z "${PREFIX}" && "${{ runner.os }}" == "Windows" ]]; then
+            PREFIX="C:/Program Files/LLVM"
+          fi
+          echo "LLVM_SYS_190_PREFIX=${PREFIX}" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=${PREFIX}/lib" >> "$GITHUB_ENV"
+          echo "Using LLVM_SYS_190_PREFIX=${PREFIX}"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Install cross (linux-aarch64)
+        if: matrix.cross == true
+        run: cargo install cross --git https://github.com/cross-rs/cross --locked
+
+      - name: Build release binary (native)
+        if: matrix.cross == false
+        shell: bash
+        run: cargo build --release --target "${{ matrix.target }}"
+
+      - name: Build release binary (cross)
+        if: matrix.cross == true
+        shell: bash
+        run: cross build --release --target "${{ matrix.target }}"
+
+      - name: Strip binary (Linux / macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          BIN="target/${{ matrix.target }}/release/naice"
+          strip "$BIN" || echo "strip skipped (not fatal)"
+
+      - name: Package (tar.gz)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          NAME="naice-${VERSION}-${{ matrix.name }}"
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/naice" "dist/naice"
+          tar -C dist -czf "${NAME}.tar.gz" naice
+          echo "ASSET=${NAME}.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Package (zip / Windows)
+        if: matrix.archive == 'zip'
+        shell: bash
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          NAME="naice-${VERSION}-windows-x86_64"
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/naice.exe" "dist/naice.exe"
+          (
+            cd dist
+            if command -v zip >/dev/null 2>&1; then
+              zip -9 "../${NAME}.zip" naice.exe
+            else
+              powershell.exe -NoProfile -Command \
+                "Compress-Archive -Path naice.exe -DestinationPath '../${NAME}.zip' -Force"
+            fi
+          )
+          echo "ASSET=${NAME}.zip" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: naice-${{ matrix.name }}
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve tag / version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          elif [[ -n "${{ github.event.inputs.version }}" ]]; then
+            VERSION="${{ github.event.inputs.version }}"
+            VERSION="${VERSION#v}"
+            TAG="v${VERSION}"
+          else
+            VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+            TAG="v${VERSION}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${TAG}"
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List packages
+        run: find artifacts -type f | sort
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
+          draft: ${{ github.event_name == 'workflow_dispatch' && github.ref_type != 'tag' }}
+          generate_release_notes: true
+          files: |
+            artifacts/*.tar.gz
+            artifacts/*.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
