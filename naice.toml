@@ -4,23 +4,24 @@
 [package]
 name = "naice"
 version = "0.1.0"
+author = "Rhaniere Evaristo Vieira"
 edition = "2024"
 description = "Native Architecture for Interoperable Code Execution"
 license = "MIT"
-authors = ["nAIce Contributors"]
 
 # Entrada padrão do compilador (quando não especificada na CLI)
 [package.metadata]
 entrypoint = "src/main.naice"
 
 # Dependências nativas e bridges poliglotas
-# Sintaxe futura: naice add <pacote>
+# Pacotes adicionados via `naice add <pacote>`
 [dependencies]
 # Exemplo (ainda não resolvido pelo NPMX):
 # crypto = { source = "rust", crate = "sha2", version = "0.10" }
 # numpy  = { source = "python", package = "numpy", version = ">=1.26" }
 # stdio  = { source = "c", header = "stdio.h" }
 
+numpy = "*"
 [dev-dependencies]
 # Dependências usadas apenas em testes e exemplos
 
@@ -34,7 +35,7 @@ lto = false
 # Interoperabilidade poliglota (Fase 2+)
 python = true              # CPython embutido via PyO3
 c_abi = true               # Ligação direta C/C++/Rust
-wasm = false               # Wasmtime + Component Model (Fase 4)
+wasm = false               # Wasmtime + Component Model
 
 [fmt]
 # Preferências do normalizador `naice fmt`

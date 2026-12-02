@@ -3,7 +3,9 @@
 //! Maps language synonyms (e.g. `def`/`func` → `Fn`) to a single internal token.
 //! Supports `//` and `/* */` comments, and interpolated strings: `"Olá: {nome}"`.
 
-use std::fmt;
+pub mod fmt;
+
+pub use fmt::{canonical_form, format_source};
 
 /// Internal tokens produced after synonym normalization.
 #[derive(Debug, Clone, PartialEq)]
@@ -92,8 +94,8 @@ pub struct LexError {
     pub offset: usize,
 }
 
-impl fmt::Display for LexError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl std::fmt::Display for LexError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
             "erro léxico na posição {}: {}",

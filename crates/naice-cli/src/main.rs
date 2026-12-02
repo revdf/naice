@@ -1,11 +1,13 @@
-//! nAIce CLI — compiler driver and future NPMX entry point.
+//! nAIce CLI — compiler driver and NPMX entry point.
 
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use naice_codegen::compile_to_executable;
+use naice_lexer::format_source;
 use naice_parser::parse_source;
+use naice_pkg::add_dependency;
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
@@ -30,6 +32,38 @@ fn main() -> ExitCode {
                 },
                 Err(msg) => {
                     eprintln!("{msg}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("fmt") => {
+            let rest: Vec<String> = args.collect();
+            match parse_fmt_args(&rest) {
+                Ok((file, inplace)) => match cmd_fmt(&file, inplace) {
+                    Ok(code) => code,
+                    Err(err) => {
+                        eprintln!("erro: {err}");
+                        ExitCode::FAILURE
+                    }
+                },
+                Err(msg) => {
+                    eprintln!("{msg}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("add") => {
+            let package = match args.next() {
+                Some(p) => p,
+                None => {
+                    eprintln!("uso: naice add <pacote>");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match cmd_add(&package) {
+                Ok(code) => code,
+                Err(err) => {
+                    eprintln!("erro: {err}");
                     ExitCode::FAILURE
                 }
             }
@@ -71,6 +105,27 @@ fn parse_build_args(args: &[String]) -> Result<(PathBuf, Option<String>), String
     Ok((input, output))
 }
 
+fn parse_fmt_args(args: &[String]) -> Result<(PathBuf, bool), String> {
+    let mut input: Option<PathBuf> = None;
+    let mut inplace = false;
+    for arg in args {
+        match arg.as_str() {
+            "-i" | "--inplace" => inplace = true,
+            flag if flag.starts_with('-') => {
+                return Err(format!("opção desconhecida: {flag}"));
+            }
+            path => {
+                if input.is_some() {
+                    return Err("apenas um arquivo de entrada é aceito".into());
+                }
+                input = Some(PathBuf::from(path));
+            }
+        }
+    }
+    let input = input.ok_or_else(|| "uso: naice fmt <arquivo.naice> [--inplace]".to_string())?;
+    Ok((input, inplace))
+}
+
 fn cmd_build(input: &Path, maybe_out: Option<&str>) -> Result<ExitCode, Box<dyn std::error::Error>> {
     if !input.exists() {
         return Err(format!("arquivo não encontrado: {}", input.display()).into());
@@ -96,6 +151,35 @@ fn cmd_build(input: &Path, maybe_out: Option<&str>) -> Result<ExitCode, Box<dyn 
     println!("compilado: {}", artifacts.binary_path.display());
     println!("IR LLVM:   {}", artifacts.ir_path.display());
     println!("objeto:    {}", artifacts.object_path.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_fmt(input: &Path, inplace: bool) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    if !input.exists() {
+        return Err(format!("arquivo não encontrado: {}", input.display()).into());
+    }
+
+    let source = std::fs::read_to_string(input)?;
+    let formatted = format_source(&source);
+
+    if inplace {
+        std::fs::write(input, &formatted)?;
+        println!("formatado: {}", input.display());
+    } else {
+        print!("{formatted}");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_add(package: &str) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let cwd = env::current_dir()?;
+    let manifest = cwd.join("naice.toml");
+    if !manifest.exists() {
+        return Err("naice.toml não encontrado no diretório atual".into());
+    }
+
+    add_dependency(&manifest, package)?;
+    println!("Added {package} to naice.toml");
     Ok(ExitCode::SUCCESS)
 }
 
@@ -130,7 +214,8 @@ Comandos:
   build <arquivo.naice> [-o <saida>]
                           Compilar para binário nativo (LLVM)
   run <arquivo.naice>     Compilar e executar
-  fmt <arquivo.naice>     Normalizar sinônimos para a forma padrão
+  fmt <arquivo.naice> [--inplace]
+                          Normalizar sinônimos e indentação
   add <pacote>            Adicionar dependência ao naice.toml (NPMX)
   version                 Mostrar versão
   help                    Mostrar esta ajuda

@@ -6,6 +6,7 @@ members = [
     "crates/naice-parser",
     "crates/naice-codegen",
     "crates/naice-bridge",
+    "crates/naice-pkg",
     "crates/naice-cli",
 ]
 
@@ -23,5 +24,6 @@ naice-lexer = { path = "crates/naice-lexer" }
 naice-parser = { path = "crates/naice-parser" }
 naice-codegen = { path = "crates/naice-codegen" }
 naice-bridge = { path = "crates/naice-bridge" }
+naice-pkg = { path = "crates/naice-pkg" }
 thiserror = "2"
 anyhow = "1"

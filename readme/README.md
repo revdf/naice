@@ -3,6 +3,8 @@
 
 > Compile native. Write clean. Interoperate without asking permission.
 
+[🇧🇷 Português](README.pt.md) | [🇺🇸 English](README.md)
+
 **nAIce** is a compiled, statically-typed programming language that combines the ergonomics of Python with the performance and memory safety of Rust — plus the first embedded offline AI assistant that learns *your* coding style.
 
 ---
@@ -159,7 +161,7 @@ naice/
 | Phase 0 | Philosophy, ZEN, spec | ✅ Done |
 | Phase 1 | Lexer + Parser + Hello World binary | ✅ Done |
 | Phase 2 | Full codegen: let, if, for, fn, arithmetic | ✅ Done |
-| Phase 3 | C ABI + Python interop | 🔄 In progress |
+| Phase 3 | C ABI + Python interop | ✅ Done |
 | Phase 4 | NPMX + naice fmt + tooling | ⏳ Planned |
 | Phase 5.5 | naice-ai embedded offline AI | ⏳ Planned |
 | Phase 6 | Distributed network (naice-network) | ⏳ Planned |
@@ -171,7 +173,7 @@ naice/
 ```bash
 # Prerequisites: rustc 1.75+, cargo, llvm-19-dev, python3-dev, clang
 
-git clone https://github.com/YOUR_USERNAME/naice
+git clone https://github.com/revdf/naice
 cd naice
 cargo build --release
 
@@ -209,4 +211,6 @@ The language is built in public — follow the journey.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE)
+MIT License — Copyright (c) 2024 Rhaniere Evaristo Vieira
+
+See [LICENSE](LICENSE)

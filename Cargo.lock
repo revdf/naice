@@ -135,6 +135,7 @@ dependencies = [
  "naice-codegen",
  "naice-lexer",
  "naice-parser",
+ "naice-pkg",
 ]
 
 [[package]]
@@ -158,6 +159,10 @@ dependencies = [
  "naice-ast",
  "naice-lexer",
 ]
+
+[[package]]
+name = "naice-pkg"
+version = "0.1.0"
 
 [[package]]
 name = "once_cell"

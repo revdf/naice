@@ -16,4 +16,5 @@ naice-lexer = { workspace = true }
 naice-parser = { workspace = true }
 naice-codegen = { workspace = true }
 naice-bridge = { workspace = true }
+naice-pkg = { workspace = true }
 anyhow = { workspace = true }
