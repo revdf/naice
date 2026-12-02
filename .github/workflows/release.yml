@@ -51,7 +51,7 @@ jobs:
             archive: tar.gz
 
           - name: macos-aarch64
-            os: macos-14
+            os: macos-latest
             target: aarch64-apple-darwin
             cross: false
             archive: tar.gz
@@ -100,22 +100,25 @@ jobs:
         run: brew list python@3.12 >/dev/null 2>&1 || brew install python@3.12
 
       - name: Install LLVM 19
-        if: matrix.cross == false
-        uses: KyleMayes/install-llvm-action@v2
-        with:
-          version: "19"
-
-      - name: Export LLVM_SYS_190_PREFIX
-        if: matrix.cross == false
-        shell: bash
+        if: runner.os == 'Linux' && matrix.cross == false
         run: |
-          PREFIX="${LLVM_PATH:-}"
-          if [[ -z "${PREFIX}" && "${{ runner.os }}" == "Windows" ]]; then
-            PREFIX="C:/Program Files/LLVM"
-          fi
-          echo "LLVM_SYS_190_PREFIX=${PREFIX}" >> "$GITHUB_ENV"
-          echo "LIBCLANG_PATH=${PREFIX}/lib" >> "$GITHUB_ENV"
-          echo "Using LLVM_SYS_190_PREFIX=${PREFIX}"
+          wget https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 19
+          echo "LLVM_SYS_190_PREFIX=/usr/lib/llvm-19" >> $GITHUB_ENV
+
+      - name: Install LLVM 19
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm@19
+          echo "LLVM_SYS_190_PREFIX=$(brew --prefix llvm@19)" >> $GITHUB_ENV
+
+      - name: Install LLVM 19
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install llvm --version=19.1.0 -y
+          echo "LLVM_SYS_190_PREFIX=C:\Program Files\LLVM" >> $env:GITHUB_ENV
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2

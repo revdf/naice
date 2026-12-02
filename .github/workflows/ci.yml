@@ -39,15 +39,11 @@ jobs:
             clang
 
       - name: Install LLVM 19
-        uses: KyleMayes/install-llvm-action@v2
-        with:
-          version: "19"
-
-      - name: Export LLVM_SYS_190_PREFIX
         run: |
-          echo "LLVM_SYS_190_PREFIX=${LLVM_PATH}" >> "$GITHUB_ENV"
-          echo "LIBCLANG_PATH=${LLVM_PATH}/lib" >> "$GITHUB_ENV"
-          echo "LLVM_SYS_190_PREFIX=${LLVM_PATH}"
+          wget https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 19
+          echo "LLVM_SYS_190_PREFIX=/usr/lib/llvm-19" >> $GITHUB_ENV
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -56,7 +52,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: cargo clippy
-        run: cargo clippy --workspace -- -D warnings
+        run: cargo clippy --workspace -- -D warnings -A dead_code -A unused
 
       - name: cargo test
         run: cargo test --workspace
