@@ -1,0 +1,27 @@
+fn somar(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+fn main() {
+    let x = 10
+    let y = 5
+    let nome = "nAIce"
+    let resultado = 10 + 5 * 2
+
+    print("Calculadora {nome}")
+    print("10 + 5 * 2 = {resultado}")
+
+    if resultado > 0 {
+        print("positivo")
+    } else {
+        print("negativo")
+    }
+
+    let total = somar(resultado, y)
+    print("somar(resultado, y) = {total}")
+
+    print("contagem:")
+    for i in 0..5 {
+        print("  i = {i}")
+    }
+}

@@ -1,0 +1,43 @@
+# Manifesto do projeto nAIce (NPMX — nAIce Package Manager)
+# Analogia: Cargo.toml (Rust) / package.json (Node) / pyproject.toml (Python)
+
+[package]
+name = "naice"
+version = "0.1.0"
+edition = "2024"
+description = "Native Architecture for Interoperable Code Execution"
+license = "MIT"
+authors = ["nAIce Contributors"]
+
+# Entrada padrão do compilador (quando não especificada na CLI)
+[package.metadata]
+entrypoint = "src/main.naice"
+
+# Dependências nativas e bridges poliglotas
+# Sintaxe futura: naice add <pacote>
+[dependencies]
+# Exemplo (ainda não resolvido pelo NPMX):
+# crypto = { source = "rust", crate = "sha2", version = "0.10" }
+# numpy  = { source = "python", package = "numpy", version = ">=1.26" }
+# stdio  = { source = "c", header = "stdio.h" }
+
+[dev-dependencies]
+# Dependências usadas apenas em testes e exemplos
+
+[build]
+# Alvos AOT via LLVM
+target = "native"          # native | x86_64 | aarch64 | wasm32
+opt-level = 2              # 0..=3
+lto = false
+
+[bridge]
+# Interoperabilidade poliglota (Fase 2+)
+python = true              # CPython embutido via PyO3
+c_abi = true               # Ligação direta C/C++/Rust
+wasm = false               # Wasmtime + Component Model (Fase 4)
+
+[fmt]
+# Preferências do normalizador `naice fmt`
+canonical-keywords = true  # def/func → fn, var → let, etc.
+indent = 4
+max-line-width = 100

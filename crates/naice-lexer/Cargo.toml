@@ -1,0 +1,9 @@
+[package]
+name = "naice-lexer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Lexical analyzer with synonym aliases for the nAIce language"
+
+[dependencies]

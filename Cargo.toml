@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/naice-ast",
+    "crates/naice-lexer",
+    "crates/naice-parser",
+    "crates/naice-codegen",
+    "crates/naice-bridge",
+    "crates/naice-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["nAIce Contributors"]
+repository = "https://github.com/naice-lang/naice"
+description = "nAIce — Native Architecture for Interoperable Code Execution"
+
+[workspace.dependencies]
+naice-ast = { path = "crates/naice-ast" }
+naice-lexer = { path = "crates/naice-lexer" }
+naice-parser = { path = "crates/naice-parser" }
+naice-codegen = { path = "crates/naice-codegen" }
+naice-bridge = { path = "crates/naice-bridge" }
+thiserror = "2"
+anyhow = "1"

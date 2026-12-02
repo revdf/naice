@@ -1,0 +1,15 @@
+[package]
+name = "naice-codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "LLVM code generation backend for the nAIce language"
+
+[dependencies]
+naice-ast = { workspace = true }
+naice-bridge = { workspace = true }
+inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm19-1-force-dynamic"] }
+
+[dev-dependencies]
+naice-parser = { workspace = true }

@@ -1,0 +1,23 @@
+// Fase 3 — Interoperabilidade: C ABI + Python (PyO3)
+
+use c.math
+use c.stdio
+use python.math
+
+fn main() {
+    // --- Ponte C ---
+    let r_c = c.math.sqrt(144.0)
+    print("c.math.sqrt(144) = {r_c}")
+
+    let p = c.math.pow(2.0, 10.0)
+    print("c.math.pow(2, 10) = {p}")
+
+    c.stdio.puts("ponte C ABI ok")
+
+    // --- Ponte Python ---
+    let r_py = python.math.sqrt(144.0)
+    print("python.math.sqrt(144) = {r_py}")
+
+    let p_py = python.math.pow(2.0, 10.0)
+    print("python.math.pow(2, 10) = {p_py}")
+}

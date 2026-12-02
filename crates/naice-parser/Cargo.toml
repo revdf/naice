@@ -1,0 +1,11 @@
+[package]
+name = "naice-parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Parser for the nAIce language (brace blocks, no mandatory semicolons)"
+
+[dependencies]
+naice-ast = { workspace = true }
+naice-lexer = { workspace = true }

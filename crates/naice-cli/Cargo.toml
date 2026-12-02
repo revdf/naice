@@ -1,0 +1,19 @@
+[package]
+name = "naice-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Command-line interface for the nAIce compiler and NPMX package manager"
+
+[[bin]]
+name = "naice"
+path = "src/main.rs"
+
+[dependencies]
+naice-ast = { workspace = true }
+naice-lexer = { workspace = true }
+naice-parser = { workspace = true }
+naice-codegen = { workspace = true }
+naice-bridge = { workspace = true }
+anyhow = { workspace = true }
