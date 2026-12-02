@@ -143,9 +143,7 @@ mod tests {
         let module = CString::new("math").unwrap();
         let func = CString::new("sqrt").unwrap();
         let args = [144.0_f64];
-        let v = unsafe {
-            naice_py_call_nf64(module.as_ptr(), func.as_ptr(), 1, args.as_ptr())
-        };
+        let v = unsafe { naice_py_call_nf64(module.as_ptr(), func.as_ptr(), 1, args.as_ptr()) };
         assert!((v - 12.0).abs() < 1e-9, "got {v}");
     }
 }

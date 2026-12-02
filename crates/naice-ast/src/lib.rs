@@ -52,10 +52,7 @@ pub struct Param {
 #[derive(Debug, Clone, PartialEq)]
 pub enum TypeExpr {
     Named(String),
-    Generic {
-        name: String,
-        args: Vec<TypeExpr>,
-    },
+    Generic { name: String, args: Vec<TypeExpr> },
 }
 
 #[derive(Debug, Clone, PartialEq)]

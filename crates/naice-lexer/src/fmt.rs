@@ -261,7 +261,11 @@ mod tests {
         let src = "fn main() {   \n    print(\"hi\")   \n}\n";
         let formatted = format_source(src);
         for line in formatted.lines() {
-            assert_eq!(line, line.trim_end(), "line has trailing whitespace: {line:?}");
+            assert_eq!(
+                line,
+                line.trim_end(),
+                "line has trailing whitespace: {line:?}"
+            );
         }
     }
 

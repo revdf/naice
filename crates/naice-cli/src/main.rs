@@ -126,7 +126,10 @@ fn parse_fmt_args(args: &[String]) -> Result<(PathBuf, bool), String> {
     Ok((input, inplace))
 }
 
-fn cmd_build(input: &Path, maybe_out: Option<&str>) -> Result<ExitCode, Box<dyn std::error::Error>> {
+fn cmd_build(
+    input: &Path,
+    maybe_out: Option<&str>,
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
     if !input.exists() {
         return Err(format!("arquivo não encontrado: {}", input.display()).into());
     }

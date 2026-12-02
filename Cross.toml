@@ -1,0 +1,12 @@
+# Cross configuration for linux-aarch64 release builds.
+# Used by: cargo install cross && cross build --target aarch64-unknown-linux-gnu
+
+[target.aarch64-unknown-linux-gnu]
+dockerfile = "./.github/cross/Dockerfile.aarch64-linux"
+# Pass LLVM / Python hints into the container when set on the host.
+[target.aarch64-unknown-linux-gnu.env]
+passthrough = [
+    "LLVM_SYS_190_PREFIX",
+    "LIBCLANG_PATH",
+    "PYO3_PYTHON",
+]

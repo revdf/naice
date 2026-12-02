@@ -631,9 +631,9 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 other => {
-                    return Err(self.err(format!(
-                        "token inesperado em string interpolada: {other:?}"
-                    )));
+                    return Err(
+                        self.err(format!("token inesperado em string interpolada: {other:?}"))
+                    );
                 }
             }
         }
@@ -651,7 +651,10 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok("print".into())
             }
-            _ => Err(self.err(format!("identificador esperado, encontrado {:?}", self.kind()))),
+            _ => Err(self.err(format!(
+                "identificador esperado, encontrado {:?}",
+                self.kind()
+            ))),
         }
     }
 }
@@ -760,7 +763,9 @@ mod tests {
             panic!("expected fn");
         };
         match &f.body.stmts[0] {
-            Stmt::For { binding, iterable, .. } => {
+            Stmt::For {
+                binding, iterable, ..
+            } => {
                 assert_eq!(binding, "i");
                 assert!(matches!(
                     iterable,

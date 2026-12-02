@@ -29,10 +29,10 @@ pub struct Manifest {
 impl Manifest {
     /// Parse package metadata and `[dependencies]` from TOML text.
     pub fn parse(contents: &str) -> Result<Self, PkgError> {
-        let name = find_string_field(contents, "package", "name")
-            .unwrap_or_else(|| "unnamed".into());
-        let version = find_string_field(contents, "package", "version")
-            .unwrap_or_else(|| "0.0.0".into());
+        let name =
+            find_string_field(contents, "package", "name").unwrap_or_else(|| "unnamed".into());
+        let version =
+            find_string_field(contents, "package", "version").unwrap_or_else(|| "0.0.0".into());
         let author = find_string_field(contents, "package", "author")
             .or_else(|| find_first_author_array(contents));
         let dependencies = parse_dependencies(contents)?;
@@ -225,7 +225,11 @@ fn find_next_section_start(contents: &str, from: usize) -> Option<usize> {
 }
 
 fn split_three(s: &str, range: std::ops::Range<usize>) -> (&str, &str, &str) {
-    (&s[..range.start], &s[range.start..range.end], &s[range.end..])
+    (
+        &s[..range.start],
+        &s[range.start..range.end],
+        &s[range.end..],
+    )
 }
 
 fn find_string_field(contents: &str, section: &str, field: &str) -> Option<String> {
@@ -269,10 +273,7 @@ fn find_first_author_array(contents: &str) -> Option<String> {
 }
 
 fn unquote(s: &str) -> String {
-    s.trim()
-        .trim_matches('"')
-        .trim_matches('\'')
-        .to_string()
+    s.trim().trim_matches('"').trim_matches('\'').to_string()
 }
 
 #[cfg(test)]
@@ -291,10 +292,7 @@ version = "0.1.0"
         let updated = insert_dependency(toml, "crypto").unwrap();
         assert!(updated.contains("crypto = \"*\""));
         let manifest = Manifest::parse(&updated).unwrap();
-        assert!(manifest
-            .dependencies
-            .iter()
-            .any(|(k, _)| k == "crypto"));
+        assert!(manifest.dependencies.iter().any(|(k, _)| k == "crypto"));
     }
 
     #[test]

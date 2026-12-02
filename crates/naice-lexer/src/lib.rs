@@ -365,10 +365,7 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 _ => {
-                    return Err(self.err(format!(
-                        "caractere inesperado: {:?}",
-                        c as char
-                    )));
+                    return Err(self.err(format!("caractere inesperado: {:?}", c as char)));
                 }
             };
 
@@ -405,12 +402,10 @@ impl<'a> Lexer<'a> {
                 self.pos += 1;
             }
             let text = &self.src[start..self.pos];
-            let value: f64 = text
-                .parse()
-                .map_err(|_| LexError {
-                    message: format!("float inválido: {text}"),
-                    offset: start,
-                })?;
+            let value: f64 = text.parse().map_err(|_| LexError {
+                message: format!("float inválido: {text}"),
+                offset: start,
+            })?;
             return Ok(TokenKind::FloatLit(value));
         }
 

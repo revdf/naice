@@ -192,9 +192,7 @@ fn link_with_clang(
 
     if uses_python {
         let lib_dir = find_naice_bridge_lib_dir()?;
-        let rpath = lib_dir
-            .canonicalize()
-            .unwrap_or_else(|_| lib_dir.clone());
+        let rpath = lib_dir.canonicalize().unwrap_or_else(|_| lib_dir.clone());
         cmd.arg(format!("-L{}", lib_dir.display()));
         cmd.arg("-lnaice_bridge");
         cmd.arg(format!("-Wl,-rpath,{}", rpath.display()));
@@ -777,7 +775,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .map_err(|e| CodegenError::new(e.to_string()))?;
             self.variables.insert(
                 param.name.clone(),
-                Variable { ptr: alloca, ty: nt },
+                Variable {
+                    ptr: alloca,
+                    ty: nt,
+                },
             );
         }
 
@@ -850,7 +851,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
     fn emit_stmt(&mut self, stmt: &Stmt) -> Result<(), CodegenError> {
         match stmt {
-            Stmt::Let { name, ty, value, .. } | Stmt::Const { name, ty, value } => {
+            Stmt::Let {
+                name, ty, value, ..
+            }
+            | Stmt::Const { name, ty, value } => {
                 let val = self.emit_expr(value)?;
                 let nt = if let Some(t) = ty {
                     Self::map_type_expr(t)?
@@ -865,8 +869,13 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.builder
                     .build_store(alloca, coerced.as_basic())
                     .map_err(|e| CodegenError::new(e.to_string()))?;
-                self.variables
-                    .insert(name.clone(), Variable { ptr: alloca, ty: nt });
+                self.variables.insert(
+                    name.clone(),
+                    Variable {
+                        ptr: alloca,
+                        ty: nt,
+                    },
+                );
                 Ok(())
             }
             Stmt::Assign { name, value } => {
@@ -1023,9 +1032,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         body: &Block,
     ) -> Result<(), CodegenError> {
         let Expr::Range { start, end } = iterable else {
-            return Err(CodegenError::new(
-                "for MVP só aceita ranges `start..end`",
-            ));
+            return Err(CodegenError::new("for MVP só aceita ranges `start..end`"));
         };
 
         let function = self
@@ -1223,11 +1230,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         })
     }
 
-    fn emit_unary(
-        &mut self,
-        op: UnaryOp,
-        expr: &Expr,
-    ) -> Result<NaiceValue<'ctx>, CodegenError> {
+    fn emit_unary(&mut self, op: UnaryOp, expr: &Expr) -> Result<NaiceValue<'ctx>, CodegenError> {
         let v = self.emit_expr(expr)?;
         match op {
             UnaryOp::Neg => match v {
@@ -1377,9 +1380,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 BinaryOp::Eq => IntPredicate::EQ,
                 BinaryOp::Ne => IntPredicate::NE,
                 _ => {
-                    return Err(CodegenError::new(
-                        "strings só suportam == e != no MVP",
-                    ));
+                    return Err(CodegenError::new("strings só suportam == e != no MVP"));
                 }
             };
             let c = self
@@ -1498,9 +1499,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let val = self.emit_expr(expr)?;
                 self.printf_value_nl(&val)
             }
-            _ => Err(CodegenError::new(
-                "print() espera exatamente um argumento",
-            )),
+            _ => Err(CodegenError::new("print() espera exatamente um argumento")),
         }
     }
 
@@ -1517,10 +1516,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         self.builder
             .build_call(
                 self.printf,
-                &[
-                    fmt.as_pointer_value().into(),
-                    msg.as_pointer_value().into(),
-                ],
+                &[fmt.as_pointer_value().into(), msg.as_pointer_value().into()],
                 "print",
             )
             .map_err(|e| CodegenError::new(e.to_string()))?;
@@ -1626,8 +1622,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .build_global_string_ptr(&fmt, &format!("fmt.{}", self.str_counter))
             .map_err(|e| CodegenError::new(e.to_string()))?;
 
-        let mut call_args: Vec<BasicMetadataValueEnum> =
-            vec![fmt_g.as_pointer_value().into()];
+        let mut call_args: Vec<BasicMetadataValueEnum> = vec![fmt_g.as_pointer_value().into()];
         for v in values {
             match v {
                 NaiceValue::Bool(b) => {
@@ -1759,21 +1754,11 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             NaiceValue::Bool(v) => Ok(v),
             NaiceValue::Int(v) => self
                 .builder
-                .build_int_compare(
-                    IntPredicate::NE,
-                    v,
-                    self.i64().const_int(0, false),
-                    "i2b",
-                )
+                .build_int_compare(IntPredicate::NE, v, self.i64().const_int(0, false), "i2b")
                 .map_err(|e| CodegenError::new(e.to_string())),
             NaiceValue::Float(v) => self
                 .builder
-                .build_float_compare(
-                    FloatPredicate::ONE,
-                    v,
-                    self.f64().const_float(0.0),
-                    "f2b",
-                )
+                .build_float_compare(FloatPredicate::ONE, v, self.f64().const_float(0.0), "f2b")
                 .map_err(|e| CodegenError::new(e.to_string())),
             NaiceValue::Str(p) => {
                 let i = self
@@ -1781,12 +1766,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .build_ptr_to_int(p, self.i64(), "p2i")
                     .map_err(|e| CodegenError::new(e.to_string()))?;
                 self.builder
-                    .build_int_compare(
-                        IntPredicate::NE,
-                        i,
-                        self.i64().const_int(0, false),
-                        "p2b",
-                    )
+                    .build_int_compare(IntPredicate::NE, i, self.i64().const_int(0, false), "p2b")
                     .map_err(|e| CodegenError::new(e.to_string()))
             }
         }
@@ -1805,13 +1785,11 @@ mod tests {
 
     #[test]
     fn emit_ir_for_hello() {
-        let out = ir(
-            r#"
+        let out = ir(r#"
             fn main() {
                 print("Hello, nAIce!")
             }
-        "#,
-        );
+        "#);
         assert!(out.contains("declare i32 @printf"), "{out}");
         assert!(out.contains("Hello, nAIce!"), "{out}");
         assert!(out.contains("define i32 @main"), "{out}");
@@ -1819,16 +1797,14 @@ mod tests {
 
     #[test]
     fn codegen_let_alloca_store_load() {
-        let out = ir(
-            r#"
+        let out = ir(r#"
             fn main() {
                 let x = 42
                 let nome = "nAIce"
                 print(nome)
                 print("{x}")
             }
-        "#,
-        );
+        "#);
         assert!(out.contains("alloca i64"), "{out}");
         assert!(out.contains("store i64 42"), "{out}");
         assert!(out.contains("load i64"), "{out}");
@@ -1838,8 +1814,7 @@ mod tests {
     #[test]
     fn codegen_arithmetic_int_and_float() {
         // Operands via `let` to avoid LLVM constant-folding away the ops.
-        let out = ir(
-            r#"
+        let out = ir(r#"
             fn main() {
                 let a = 10
                 let b = 5
@@ -1852,8 +1827,7 @@ mod tests {
                 print("{resultado}")
                 print("{f}")
             }
-        "#,
-        );
+        "#);
         assert!(out.contains("mul"), "{out}");
         assert!(out.contains("add"), "{out}");
         assert!(out.contains("fmul"), "{out}");
@@ -1862,8 +1836,7 @@ mod tests {
 
     #[test]
     fn codegen_if_else_blocks() {
-        let out = ir(
-            r#"
+        let out = ir(r#"
             fn main() {
                 let x = 1
                 if x > 0 {
@@ -1872,8 +1845,7 @@ mod tests {
                     print("negativo")
                 }
             }
-        "#,
-        );
+        "#);
         assert!(out.contains("then."), "{out}");
         assert!(out.contains("else."), "{out}");
         assert!(out.contains("merge."), "{out}");
@@ -1884,15 +1856,13 @@ mod tests {
 
     #[test]
     fn codegen_for_range_loop() {
-        let out = ir(
-            r#"
+        let out = ir(r#"
             fn main() {
                 for i in 0..10 {
                     print("{i}")
                 }
             }
-        "#,
-        );
+        "#);
         assert!(out.contains("loop_header"), "{out}");
         assert!(out.contains("loop_body"), "{out}");
         assert!(out.contains("loop_exit"), "{out}");
@@ -1901,8 +1871,7 @@ mod tests {
 
     #[test]
     fn codegen_function_params_and_return() {
-        let out = ir(
-            r#"
+        let out = ir(r#"
             fn somar(a: Int, b: Int) -> Int {
                 return a + b
             }
@@ -1910,8 +1879,7 @@ mod tests {
                 let r = somar(10, 5)
                 print("{r}")
             }
-        "#,
-        );
+        "#);
         assert!(
             out.contains("define i64 @somar(i64 %a, i64 %b)")
                 || out.contains("define i64 @somar(i64 %a, i64 %b)"),
@@ -1923,15 +1891,13 @@ mod tests {
 
     #[test]
     fn codegen_c_math_sqrt() {
-        let out = ir(
-            r#"
+        let out = ir(r#"
             use c.math
             fn main() {
                 let r = c.math.sqrt(144.0)
                 print("raiz de 144 = {r}")
             }
-        "#,
-        );
+        "#);
         assert!(
             out.contains("declare double @sqrt(double)") || out.contains("declare double @sqrt"),
             "{out}"
@@ -1941,14 +1907,12 @@ mod tests {
 
     #[test]
     fn codegen_c_stdio_puts() {
-        let out = ir(
-            r#"
+        let out = ir(r#"
             use c.stdio
             fn main() {
                 c.stdio.puts("ponte C ABI ok")
             }
-        "#,
-        );
+        "#);
         assert!(out.contains("declare i32 @puts"), "{out}");
         assert!(out.contains("call i32 @puts"), "{out}");
     }
@@ -1972,15 +1936,13 @@ mod tests {
 
     #[test]
     fn codegen_python_math_sqrt() {
-        let out = ir(
-            r#"
+        let out = ir(r#"
             use python.math
             fn main() {
                 let r = python.math.sqrt(144.0)
                 print("python.math.sqrt(144) = {r}")
             }
-        "#,
-        );
+        "#);
         assert!(out.contains("declare double @naice_py_call_nf64"), "{out}");
         assert!(out.contains("call double @naice_py_call_nf64"), "{out}");
         assert!(out.contains("math"), "{out}");
@@ -2006,15 +1968,13 @@ mod tests {
 
     #[test]
     fn codegen_python_alias_numpy() {
-        let out = ir(
-            r#"
+        let out = ir(r#"
             use python.math as m
             fn main() {
                 let r = m.sqrt(9.0)
                 print("{r}")
             }
-        "#,
-        );
+        "#);
         assert!(out.contains("naice_py_call_nf64"), "{out}");
     }
 }

@@ -122,14 +122,16 @@ pub static C_FUNCTIONS: &[CFunction] = &[
 ///
 /// Example: `lookup_c_function(&["math", "sqrt"])`.
 pub fn lookup_c_function(path: &[&str]) -> Option<&'static CFunction> {
-    C_FUNCTIONS
-        .iter()
-        .find(|f| f.module_path.len() == path.len() && f.module_path.iter().zip(path).all(|(a, b)| a == b))
+    C_FUNCTIONS.iter().find(|f| {
+        f.module_path.len() == path.len() && f.module_path.iter().zip(path).all(|(a, b)| a == b)
+    })
 }
 
 /// True if `module` is a known C module (`math`, `stdio`, …).
 pub fn is_known_c_module(module: &str) -> bool {
-    C_FUNCTIONS.iter().any(|f| f.module_path.first() == Some(&module))
+    C_FUNCTIONS
+        .iter()
+        .any(|f| f.module_path.first() == Some(&module))
 }
 
 #[cfg(test)]
