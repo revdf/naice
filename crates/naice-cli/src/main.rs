@@ -2,11 +2,11 @@
 
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
-use naice_codegen::compile_to_executable;
+use naice_codegen::{compile_to_executable, CompileArtifacts};
 use naice_lexer::format_source;
-use naice_parser::parse_source;
+use naice_parser::parse_source_detailed;
 use naice_pkg::add_dependency;
 
 fn main() -> ExitCode {
@@ -23,18 +23,22 @@ fn main() -> ExitCode {
         Some("build") => {
             let rest: Vec<String> = args.collect();
             match parse_build_args(&rest) {
-                Ok((file, out)) => match cmd_build(&file, out.as_deref()) {
-                    Ok(code) => code,
-                    Err(err) => {
-                        eprintln!("erro: {err}");
-                        ExitCode::FAILURE
-                    }
-                },
+                Ok((file, out)) => cmd_build(&file, out.as_deref()),
                 Err(msg) => {
                     eprintln!("{msg}");
                     ExitCode::FAILURE
                 }
             }
+        }
+        Some("run") => {
+            let file = match args.next() {
+                Some(f) => PathBuf::from(f),
+                None => {
+                    eprintln!("uso: naice run <arquivo.naice>");
+                    return ExitCode::FAILURE;
+                }
+            };
+            cmd_run(&file)
         }
         Some("fmt") => {
             let rest: Vec<String> = args.collect();
@@ -74,6 +78,12 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+enum CompileError {
+    /// Parser/codegen diagnostic already printed to stderr.
+    Diagnosed,
+    Other(String),
 }
 
 fn parse_build_args(args: &[String]) -> Result<(PathBuf, Option<String>), String> {
@@ -126,21 +136,38 @@ fn parse_fmt_args(args: &[String]) -> Result<(PathBuf, bool), String> {
     Ok((input, inplace))
 }
 
-fn cmd_build(
-    input: &Path,
-    maybe_out: Option<&str>,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
+fn file_label(input: &Path) -> String {
+    input
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_else(|| input.to_str().unwrap_or("<input>"))
+        .to_string()
+}
+
+fn compile_program(input: &Path, output_stem: &Path) -> Result<CompileArtifacts, CompileError> {
     if !input.exists() {
-        return Err(format!("arquivo não encontrado: {}", input.display()).into());
+        return Err(CompileError::Other(format!(
+            "arquivo não encontrado: {}",
+            input.display()
+        )));
     }
 
-    let source = std::fs::read_to_string(input)?;
-    let program = parse_source(&source)?;
+    let source = std::fs::read_to_string(input)
+        .map_err(|e| CompileError::Other(format!("falha ao ler {}: {e}", input.display())))?;
+    let label = file_label(input);
 
-    let output_stem = resolve_output_stem(input, maybe_out);
+    let program = match parse_source_detailed(&source) {
+        Ok(p) => p,
+        Err(err) => {
+            err.to_diagnostic(&label, &source).emit();
+            return Err(CompileError::Diagnosed);
+        }
+    };
+
     if let Some(parent) = output_stem.parent() {
         if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| CompileError::Other(format!("falha ao criar diretório: {e}")))?;
         }
     }
 
@@ -149,12 +176,78 @@ fn cmd_build(
         .and_then(|s| s.to_str())
         .unwrap_or("naice_module");
 
-    let artifacts = compile_to_executable(&program, module_name, &output_stem)?;
+    match compile_to_executable(&program, module_name, output_stem) {
+        Ok(artifacts) => Ok(artifacts),
+        Err(err) => {
+            err.to_diagnostic(&label, &source).emit();
+            Err(CompileError::Diagnosed)
+        }
+    }
+}
 
-    println!("compilado: {}", artifacts.binary_path.display());
-    println!("IR LLVM:   {}", artifacts.ir_path.display());
-    println!("objeto:    {}", artifacts.object_path.display());
-    Ok(ExitCode::SUCCESS)
+fn report_compile_error(err: CompileError) -> ExitCode {
+    if let CompileError::Other(msg) = err {
+        eprintln!("erro: {msg}");
+    }
+    ExitCode::FAILURE
+}
+
+fn cmd_build(input: &Path, maybe_out: Option<&str>) -> ExitCode {
+    let output_stem = resolve_output_stem(input, maybe_out);
+    match compile_program(input, &output_stem) {
+        Ok(artifacts) => {
+            println!("compilado: {}", artifacts.binary_path.display());
+            println!("IR LLVM:   {}", artifacts.ir_path.display());
+            println!("objeto:    {}", artifacts.object_path.display());
+            ExitCode::SUCCESS
+        }
+        Err(err) => report_compile_error(err),
+    }
+}
+
+fn cmd_run(input: &Path) -> ExitCode {
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("naice_run");
+    let tmp_stem = env::temp_dir().join(format!(
+        "naice-run-{}-{}-{}",
+        std::process::id(),
+        stem,
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    ));
+
+    let artifacts = match compile_program(input, &tmp_stem) {
+        Ok(a) => a,
+        Err(err) => return report_compile_error(err),
+    };
+
+    let binary = artifacts.binary_path.clone();
+    let ir = artifacts.ir_path.clone();
+    let obj = artifacts.object_path.clone();
+
+    let status = match Command::new(&binary).status() {
+        Ok(s) => s,
+        Err(e) => {
+            cleanup_temp(&binary, &ir, &obj);
+            eprintln!("erro: falha ao executar {}: {e}", binary.display());
+            return ExitCode::FAILURE;
+        }
+    };
+
+    cleanup_temp(&binary, &ir, &obj);
+
+    let code = status.code().unwrap_or(1);
+    ExitCode::from(code.clamp(0, 255) as u8)
+}
+
+fn cleanup_temp(binary: &Path, ir: &Path, obj: &Path) {
+    let _ = std::fs::remove_file(binary);
+    let _ = std::fs::remove_file(ir);
+    let _ = std::fs::remove_file(obj);
 }
 
 fn cmd_fmt(input: &Path, inplace: bool) -> Result<ExitCode, Box<dyn std::error::Error>> {

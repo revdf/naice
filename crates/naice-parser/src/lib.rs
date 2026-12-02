@@ -4,8 +4,8 @@
 //! (and supporting expressions). No mandatory semicolons.
 
 use naice_ast::{
-    BinaryOp, Block, Expr, FnDecl, Item, Param, Program, Span, Stmt, StringPart, TypeExpr, UnaryOp,
-    UseDecl,
+    BinaryOp, Block, Diagnostic, Expr, FnDecl, Item, Param, Program, Span, Stmt, StringPart,
+    TypeExpr, UnaryOp, UseDecl,
 };
 use naice_lexer::{Token, TokenKind};
 
@@ -13,6 +13,22 @@ use naice_lexer::{Token, TokenKind};
 pub struct ParseError {
     pub message: String,
     pub offset: usize,
+    pub len: usize,
+}
+
+impl ParseError {
+    /// Convert into a colored, location-aware [`Diagnostic`].
+    pub fn to_diagnostic(&self, file: &str, source: &str) -> Diagnostic {
+        Diagnostic::at_offset(
+            "E001",
+            "unexpected token",
+            file,
+            source,
+            self.offset,
+            self.len.max(1),
+            &self.message,
+        )
+    }
 }
 
 impl std::fmt::Display for ParseError {
@@ -35,6 +51,16 @@ pub fn parse(tokens: &[Token]) -> Result<Program, ParseError> {
 pub fn parse_source(source: &str) -> Result<Program, Box<dyn std::error::Error>> {
     let tokens = naice_lexer::tokenize(source)?;
     Ok(parse(&tokens)?)
+}
+
+/// Tokenize and parse, returning a structured [`ParseError`] (for CLI diagnostics).
+pub fn parse_source_detailed(source: &str) -> Result<Program, ParseError> {
+    let tokens = naice_lexer::tokenize(source).map_err(|e| ParseError {
+        message: e.message,
+        offset: e.offset,
+        len: 1,
+    })?;
+    parse(&tokens)
 }
 
 struct Parser<'a> {
@@ -74,9 +100,12 @@ impl<'a> Parser<'a> {
     }
 
     fn err(&self, message: impl Into<String>) -> ParseError {
+        let tok = self.current();
+        let len = tok.end.saturating_sub(tok.start).max(1);
         ParseError {
             message: message.into(),
-            offset: self.current().start,
+            offset: tok.start,
+            len,
         }
     }
 

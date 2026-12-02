@@ -21,19 +21,51 @@ use inkwell::values::{
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate, OptimizationLevel};
 
 use naice_ast::{
-    BinaryOp, Block, Expr, FnDecl, Item, Program, Stmt, StringPart, TypeExpr, UnaryOp, UseDecl,
+    BinaryOp, Block, Diagnostic, Expr, FnDecl, Item, Program, Stmt, StringPart, TypeExpr, UnaryOp,
+    UseDecl,
 };
 
 #[derive(Debug)]
 pub struct CodegenError {
     pub message: String,
+    pub code: &'static str,
+    /// Optional identifier to highlight in the source (e.g. undefined variable).
+    pub name: Option<String>,
 }
 
 impl CodegenError {
     fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            code: "E003",
+            name: None,
         }
+    }
+
+    fn undefined_var(name: impl Into<String>) -> Self {
+        let name = name.into();
+        Self {
+            message: "undefined variable".into(),
+            code: "E002",
+            name: Some(name),
+        }
+    }
+
+    /// Convert into a colored, location-aware [`Diagnostic`].
+    pub fn to_diagnostic(&self, file: &str, source: &str) -> Diagnostic {
+        if self.code == "E002" {
+            if let Some(ref name) = self.name {
+                return Diagnostic::at_name(
+                    "E002",
+                    "undefined variable",
+                    file,
+                    source,
+                    name,
+                    format!("variable `{name}` not declared in this scope"),
+                );
+            }
+        }
+        Diagnostic::at_file(self.code, self.message.clone(), file)
     }
 }
 
@@ -882,7 +914,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 let var = self
                     .variables
                     .get(name)
-                    .ok_or_else(|| CodegenError::new(format!("variável não declarada: {name}")))?;
+                    .ok_or_else(|| CodegenError::undefined_var(name))?;
                 let ty = var.ty;
                 let ptr = var.ptr;
                 let val = self.emit_expr(value)?;
@@ -1217,7 +1249,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         let var = self
             .variables
             .get(name)
-            .ok_or_else(|| CodegenError::new(format!("variável não declarada: {name}")))?;
+            .ok_or_else(|| CodegenError::undefined_var(name))?;
         let loaded = self
             .builder
             .build_load(self.llvm_type(var.ty), var.ptr, name)

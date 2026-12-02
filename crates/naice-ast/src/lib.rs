@@ -4,6 +4,10 @@
 
 #![allow(dead_code)]
 
+pub mod diagnostic;
+
+pub use diagnostic::{location_at, Diagnostic};
+
 /// Source location for diagnostics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Span {
