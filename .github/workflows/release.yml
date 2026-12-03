@@ -99,14 +99,17 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           brew install llvm@19
-          echo "LLVM_SYS_190_PREFIX=$(brew --prefix llvm@19)" >> $GITHUB_ENV
+          brew link --force --overwrite llvm@19
+          echo "LLVM_SYS_191_PREFIX=$(brew --prefix llvm@19)" >> $GITHUB_ENV
 
       - name: Install LLVM (Windows)
         if: matrix.name == 'windows-x86_64'
         shell: pwsh
         run: |
           choco install llvm --version=19.1.7 --allow-downgrade -y --force
-          echo "LLVM_SYS_191_PREFIX=C:\Program Files\LLVM" >> $env:GITHUB_ENV
+          $llvmPath = "C:\Program Files\LLVM"
+          echo "LLVM_SYS_191_PREFIX=$llvmPath" >> $env:GITHUB_ENV
+          echo "$llvmPath\bin" >> $env:GITHUB_PATH
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
