@@ -139,8 +139,6 @@ jobs:
       - name: Build release binary (native)
         if: matrix.cross == false
         shell: bash
-        env:
-          LLVM_LINK_LLVM_DYLIB: "1"
         run: cargo build --release --target "${{ matrix.target }}"
 
       - name: Strip binary (Linux / macOS)
@@ -169,15 +167,7 @@ jobs:
           $NAME = "naice-${VERSION}-${{ matrix.name }}"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "target\${{ matrix.target }}\release\naice.exe" "dist\naice.exe"
-          # Inclui LLVM-19.dll para link dinâmico
-          $llvmDll = "C:\llvm19\bin\LLVM-19.dll"
-          if (Test-Path $llvmDll) {
-            Copy-Item $llvmDll "dist\LLVM-19.dll"
-            Write-Host "LLVM-19.dll incluida no pacote"
-          } else {
-            Write-Warning "LLVM-19.dll nao encontrada — naice.exe pode nao rodar sem ela"
-          }
-          Compress-Archive -Path "dist\*" -DestinationPath "${NAME}.zip"
+          Compress-Archive -Path "dist\naice.exe" -DestinationPath "${NAME}.zip"
           echo "ASSET=${NAME}.zip" >> $env:GITHUB_ENV
 
       - name: Upload artifact
