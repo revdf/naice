@@ -104,17 +104,13 @@ jobs:
 
       - name: Install LLVM 19 (Windows)
         if: runner.os == 'Windows'
-        uses: KyleMayes/install-llvm-action@v2
-        with:
-          version: "19"
-          directory: ${{ runner.temp }}/llvm
-
-      - name: Set LLVM env (Windows)
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          echo "LLVM_SYS_191_PREFIX=${{ runner.temp }}/llvm" >> $env:GITHUB_ENV
-          echo "LIBCLANG_PATH=${{ runner.temp }}/llvm/bin" >> $env:GITHUB_ENV
+          choco install llvm --version=19.1.7 --allow-downgrade -y
+          $llvmPath = "C:\Program Files\LLVM"
+          echo "LLVM_SYS_191_PREFIX=$llvmPath" >> $env:GITHUB_ENV
+          echo "LIBCLANG_PATH=$llvmPath\bin" >> $env:GITHUB_ENV
+          echo "$llvmPath\bin" >> $env:GITHUB_PATH
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
