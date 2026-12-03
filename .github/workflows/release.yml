@@ -38,6 +38,12 @@ jobs:
             cross: false
             archive: tar.gz
 
+          - name: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            cross: false
+            archive: zip
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -81,7 +87,7 @@ jobs:
         if: runner.os == 'macOS'
         run: brew list python@3.12 >/dev/null 2>&1 || brew install python@3.12
 
-      - name: Install LLVM 19
+      - name: Install LLVM 19 (Linux)
         if: runner.os == 'Linux' && matrix.cross == false
         run: |
           wget https://apt.llvm.org/llvm.sh
@@ -89,12 +95,26 @@ jobs:
           sudo ./llvm.sh 19
           echo "LLVM_SYS_190_PREFIX=/usr/lib/llvm-19" >> $GITHUB_ENV
 
-      - name: Install LLVM 19
+      - name: Install LLVM 19 (macOS)
         if: runner.os == 'macOS'
         run: |
           brew install llvm@19
           brew link --force --overwrite llvm@19
           echo "LLVM_SYS_191_PREFIX=$(brew --prefix llvm@19)" >> $GITHUB_ENV
+
+      - name: Install LLVM 19 (Windows)
+        if: runner.os == 'Windows'
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "19"
+          directory: ${{ runner.temp }}/llvm
+
+      - name: Set LLVM env (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          echo "LLVM_SYS_191_PREFIX=${{ runner.temp }}/llvm" >> $env:GITHUB_ENV
+          echo "LIBCLANG_PATH=${{ runner.temp }}/llvm/bin" >> $env:GITHUB_ENV
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -123,6 +143,17 @@ jobs:
           cp "target/${{ matrix.target }}/release/naice" "dist/naice"
           tar -C dist -czf "${NAME}.tar.gz" naice
           echo "ASSET=${NAME}.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Package (zip — Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $VERSION = "${{ steps.ver.outputs.version }}"
+          $NAME = "naice-${VERSION}-${{ matrix.name }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\naice.exe" "dist\naice.exe"
+          Compress-Archive -Path "dist\naice.exe" -DestinationPath "${NAME}.zip"
+          echo "ASSET=${NAME}.zip" >> $env:GITHUB_ENV
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
