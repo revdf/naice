@@ -11,10 +11,10 @@ naice-ast = { workspace = true }
 naice-bridge = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm19-1"] }
+inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", default-features = false, features = ["llvm19-1", "target-x86", "target-aarch64", "target-arm"] }
 
 [target.'cfg(not(windows))'.dependencies]
-inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm19-1-force-dynamic"] }
+inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", default-features = false, features = ["llvm19-1-force-dynamic", "target-x86", "target-aarch64", "target-arm"] }
 
 [dev-dependencies]
 naice-parser = { workspace = true }
