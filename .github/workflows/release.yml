@@ -106,19 +106,30 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install llvm --version=19.1.7 --allow-downgrade -y
-          # Espera a instalação completar e registrar no PATH do sistema
-          $llvmPath = "C:\Program Files\LLVM"
-          # Verifica se llvm-config existe
-          if (-not (Test-Path "$llvmPath\bin\llvm-config.exe")) {
-            Write-Error "llvm-config.exe nao encontrado"
+          # O installer LLVM-win64.exe não inclui llvm-config.
+          # Usar o pacote clang+llvm que inclui todas as ferramentas de dev.
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/clang+llvm-19.1.7-x86_64-pc-windows-msvc.tar.xz"
+          $archive = "$env:TEMP\clang-llvm.tar.xz"
+          $dest = "C:\llvm19"
+
+          Write-Host "Baixando clang+llvm (com llvm-config)..."
+          Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing
+
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          tar -xJf $archive -C $dest --strip-components=1
+
+          if (-not (Test-Path "$dest\bin\llvm-config.exe")) {
+            Write-Error "llvm-config.exe nao encontrado em $dest\bin"
+            Get-ChildItem "$dest\bin" | Select-Object Name | Format-Table
             exit 1
           }
-          $version = & "$llvmPath\bin\llvm-config.exe" --version
+
+          $version = & "$dest\bin\llvm-config.exe" --version
           Write-Host "LLVM version: $version"
-          echo "LLVM_SYS_191_PREFIX=$llvmPath" >> $env:GITHUB_ENV
-          echo "LIBCLANG_PATH=$llvmPath\bin" >> $env:GITHUB_ENV
-          echo "$llvmPath\bin" >> $env:GITHUB_PATH
+
+          echo "LLVM_SYS_191_PREFIX=$dest" >> $env:GITHUB_ENV
+          echo "LIBCLANG_PATH=$dest\bin" >> $env:GITHUB_ENV
+          echo "$dest\bin" >> $env:GITHUB_PATH
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -159,7 +170,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "target\${{ matrix.target }}\release\naice.exe" "dist\naice.exe"
           # Inclui LLVM-19.dll para link dinâmico
-          $llvmDll = "C:\Program Files\LLVM\bin\LLVM-19.dll"
+          $llvmDll = "C:\llvm19\bin\LLVM-19.dll"
           if (Test-Path $llvmDll) {
             Copy-Item $llvmDll "dist\LLVM-19.dll"
             Write-Host "LLVM-19.dll incluida no pacote"
