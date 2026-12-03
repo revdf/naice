@@ -32,12 +32,6 @@ jobs:
             cross: false
             archive: tar.gz
 
-          - name: windows-x86_64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-            cross: false
-            archive: zip
-
           - name: macos-aarch64
             os: macos-latest
             target: aarch64-apple-darwin
@@ -102,15 +96,6 @@ jobs:
           brew link --force --overwrite llvm@19
           echo "LLVM_SYS_191_PREFIX=$(brew --prefix llvm@19)" >> $GITHUB_ENV
 
-      - name: Install LLVM (Windows)
-        if: matrix.name == 'windows-x86_64'
-        shell: pwsh
-        run: |
-          choco install llvm --version=19.1.7 --allow-downgrade -y --force
-          $llvmPath = "C:\Program Files\LLVM"
-          echo "LLVM_SYS_191_PREFIX=$llvmPath" >> $env:GITHUB_ENV
-          echo "$llvmPath\bin" >> $env:GITHUB_PATH
-
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
@@ -138,25 +123,6 @@ jobs:
           cp "target/${{ matrix.target }}/release/naice" "dist/naice"
           tar -C dist -czf "${NAME}.tar.gz" naice
           echo "ASSET=${NAME}.tar.gz" >> "$GITHUB_ENV"
-
-      - name: Package (zip / Windows)
-        if: matrix.archive == 'zip'
-        shell: bash
-        run: |
-          VERSION="${{ steps.ver.outputs.version }}"
-          NAME="naice-${VERSION}-windows-x86_64"
-          mkdir -p dist
-          cp "target/${{ matrix.target }}/release/naice.exe" "dist/naice.exe"
-          (
-            cd dist
-            if command -v zip >/dev/null 2>&1; then
-              zip -9 "../${NAME}.zip" naice.exe
-            else
-              powershell.exe -NoProfile -Command \
-                "Compress-Archive -Path naice.exe -DestinationPath '../${NAME}.zip' -Force"
-            fi
-          )
-          echo "ASSET=${NAME}.zip" >> "$GITHUB_ENV"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
