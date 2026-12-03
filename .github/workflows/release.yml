@@ -38,12 +38,6 @@ jobs:
             cross: false
             archive: zip
 
-          - name: macos-x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            cross: false
-            archive: tar.gz
-
           - name: macos-aarch64
             os: macos-latest
             target: aarch64-apple-darwin
@@ -111,7 +105,8 @@ jobs:
         if: matrix.name == 'windows-x86_64'
         shell: pwsh
         run: |
-          echo "LLVM_SYS_200_PREFIX=C:\Program Files\LLVM" >> $env:GITHUB_ENV
+          choco install llvm --version=19.1.7 --allow-downgrade -y --force
+          echo "LLVM_SYS_191_PREFIX=C:\Program Files\LLVM" >> $env:GITHUB_ENV
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
