@@ -114,7 +114,7 @@ jobs:
           echo "LLVM_SYS_190_PREFIX=$(brew --prefix llvm@19)" >> $GITHUB_ENV
 
       - name: Install LLVM (Windows)
-        if: matrix.target == 'windows-x86_64'
+        if: matrix.name == 'windows-x86_64'
         shell: pwsh
         run: |
           echo "LLVM_SYS_200_PREFIX=C:\Program Files\LLVM" >> $env:GITHUB_ENV
