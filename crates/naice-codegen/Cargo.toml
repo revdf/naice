@@ -9,7 +9,7 @@ description = "LLVM code generation backend for the nAIce language"
 [dependencies]
 naice-ast = { workspace = true }
 naice-bridge = { workspace = true }
-inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm19-1-force-dynamic"] }
+inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm19-1"] }
 
 [dev-dependencies]
 naice-parser = { workspace = true }
