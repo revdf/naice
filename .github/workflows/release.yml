@@ -107,7 +107,15 @@ jobs:
         shell: pwsh
         run: |
           choco install llvm --version=19.1.7 --allow-downgrade -y
+          # Espera a instalação completar e registrar no PATH do sistema
           $llvmPath = "C:\Program Files\LLVM"
+          # Verifica se llvm-config existe
+          if (-not (Test-Path "$llvmPath\bin\llvm-config.exe")) {
+            Write-Error "llvm-config.exe nao encontrado"
+            exit 1
+          }
+          $version = & "$llvmPath\bin\llvm-config.exe" --version
+          Write-Host "LLVM version: $version"
           echo "LLVM_SYS_191_PREFIX=$llvmPath" >> $env:GITHUB_ENV
           echo "LIBCLANG_PATH=$llvmPath\bin" >> $env:GITHUB_ENV
           echo "$llvmPath\bin" >> $env:GITHUB_PATH
@@ -120,6 +128,8 @@ jobs:
       - name: Build release binary (native)
         if: matrix.cross == false
         shell: bash
+        env:
+          LLVM_LINK_LLVM_DYLIB: "1"
         run: cargo build --release --target "${{ matrix.target }}"
 
       - name: Strip binary (Linux / macOS)
