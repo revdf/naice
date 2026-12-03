@@ -22,14 +22,15 @@ fn ensure_interpreter() {
 /// Importa `module`, chama `func(*args)` e extrai o resultado como `f64`.
 pub fn call_float(module: &str, func: &str, args: &[f64]) -> Result<f64, String> {
     ensure_interpreter();
-    Python::with_gil(|py| {
+    Python::attach(|py| {
         let mod_obj = py
-            .import_bound(module)
+            .import(module)
             .map_err(|e| format!("import '{module}' falhou: {e}"))?;
         let callable = mod_obj
             .getattr(func)
             .map_err(|e| format!("atributo '{module}.{func}' não encontrado: {e}"))?;
-        let py_args = PyTuple::new_bound(py, args);
+        let py_args = PyTuple::new(py, args)
+            .map_err(|e| format!("args para '{module}.{func}' inválidos: {e}"))?;
         let result = callable
             .call1(py_args)
             .map_err(|e| format!("chamada '{module}.{func}' falhou: {e}"))?;
@@ -96,8 +97,8 @@ pub unsafe extern "C" fn naice_py_call_nf64(
 /// Helper para testes / tooling: garante que o módulo importa.
 pub fn probe_module(module: &str) -> Result<(), String> {
     ensure_interpreter();
-    Python::with_gil(|py| {
-        py.import_bound(module)
+    Python::attach(|py| {
+        py.import(module)
             .map(|_| ())
             .map_err(|e| format!("import '{module}' falhou: {e}"))
     })
