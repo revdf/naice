@@ -131,6 +131,23 @@ jobs:
           echo "LIBCLANG_PATH=$dest\bin" >> $env:GITHUB_ENV
           echo "$dest\bin" >> $env:GITHUB_PATH
 
+      - name: Provide libxml2s.lib (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # O tarball oficial do LLVM exige libxml2s.lib mas nao a inclui.
+          # Triplet static-md: lib estatica com CRT dinamico (/MD), igual ao Rust.
+          # [core] evita dependencias extras (iconv, lzma, zlib).
+          C:\vcpkg\vcpkg.exe install "libxml2[core]:x64-windows-static-md"
+          $src = Get-ChildItem "C:\vcpkg\installed\x64-windows-static-md\lib" -Filter "*xml2*.lib" | Select-Object -First 1
+          if (-not $src) {
+            Write-Error "libxml2 .lib nao encontrada no vcpkg"
+            Get-ChildItem "C:\vcpkg\installed\x64-windows-static-md\lib"
+            exit 1
+          }
+          Write-Host "Usando $($src.FullName)"
+          Copy-Item $src.FullName "C:\llvm19\lib\libxml2s.lib"
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
