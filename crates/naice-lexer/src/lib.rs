@@ -12,6 +12,7 @@ pub use fmt::{canonical_form, format_source};
 pub enum TokenKind {
     // Keywords (canonical forms)
     Fn,
+    Extern,
     Let,
     Const,
     Use,
@@ -111,6 +112,8 @@ pub fn resolve_alias(word: &str) -> Option<TokenKind> {
     match word {
         // Function
         "fn" | "def" | "func" | "function" => Some(TokenKind::Fn),
+        // Foreign ABI declaration
+        "extern" => Some(TokenKind::Extern),
         // Variables
         "let" | "var" | "mut" => Some(TokenKind::Let),
         "const" => Some(TokenKind::Const),

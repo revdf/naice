@@ -26,6 +26,8 @@ pub struct Program {
 pub enum Item {
     Use(UseDecl),
     Fn(FnDecl),
+    /// `extern c fn name(params) [-> RetType]` — C ABI, no body.
+    ExternC(ExternCDecl),
 }
 
 /// `use python.numpy as np` / `import …` / `include …`
@@ -43,6 +45,15 @@ pub struct FnDecl {
     pub params: Vec<Param>,
     pub return_type: Option<TypeExpr>,
     pub body: Block,
+    pub span: Span,
+}
+
+/// `extern c fn strlen(s: String) -> Int`
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExternCDecl {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub return_type: Option<TypeExpr>,
     pub span: Span,
 }
 

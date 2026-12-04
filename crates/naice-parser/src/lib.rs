@@ -4,8 +4,8 @@
 //! (and supporting expressions). No mandatory semicolons.
 
 use naice_ast::{
-    BinaryOp, Block, Diagnostic, Expr, FnDecl, Item, Param, Program, Span, Stmt, StringPart,
-    TypeExpr, UnaryOp, UseDecl,
+    BinaryOp, Block, Diagnostic, Expr, ExternCDecl, FnDecl, Item, Param, Program, Span, Stmt,
+    StringPart, TypeExpr, UnaryOp, UseDecl,
 };
 use naice_lexer::{Token, TokenKind};
 
@@ -129,8 +129,9 @@ impl<'a> Parser<'a> {
         match self.kind() {
             TokenKind::Use => Ok(Item::Use(self.parse_use()?)),
             TokenKind::Fn => Ok(Item::Fn(self.parse_fn()?)),
+            TokenKind::Extern => Ok(Item::ExternC(self.parse_extern_c()?)),
             _ => Err(self.err(format!(
-                "esperado 'use' ou 'fn', encontrado {:?}",
+                "esperado 'use', 'fn' ou 'extern', encontrado {:?}",
                 self.kind()
             ))),
         }
@@ -163,20 +164,7 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::Fn, "fn")?;
         let name = self.expect_ident()?;
         self.expect(TokenKind::LParen, "(")?;
-        let mut params = Vec::new();
-        if !self.at(&TokenKind::RParen) {
-            loop {
-                params.push(self.parse_param()?);
-                if self.at(&TokenKind::Comma) {
-                    self.bump();
-                    if self.at(&TokenKind::RParen) {
-                        break;
-                    }
-                    continue;
-                }
-                break;
-            }
-        }
+        let params = self.parse_param_list()?;
         self.expect(TokenKind::RParen, ")")?;
         let return_type = if self.at(&TokenKind::Arrow) {
             self.bump();
@@ -193,6 +181,87 @@ impl<'a> Parser<'a> {
             body,
             span: Span { start, end },
         })
+    }
+
+    /// `extern c fn name(params) [-> Type]` — no body.
+    fn parse_extern_c(&mut self) -> Result<ExternCDecl, ParseError> {
+        let start = self.current().start;
+        self.expect(TokenKind::Extern, "extern")?;
+
+        // Require explicit ABI: `c`
+        let abi = match self.kind() {
+            TokenKind::Ident(n) => {
+                let n = n.clone();
+                self.bump();
+                n
+            }
+            _ => {
+                return Err(self.err(
+                    "esperado ABI após 'extern' (ex.: `extern c fn …`)",
+                ));
+            }
+        };
+        if abi != "c" {
+            return Err(self.err(format!(
+                "ABI '{abi}' não suportada — use `extern c fn …`"
+            )));
+        }
+
+        self.expect(TokenKind::Fn, "fn")?;
+        let name = self.expect_ident()?;
+        self.expect(TokenKind::LParen, "(")?;
+        let params = self.parse_param_list()?;
+        self.expect(TokenKind::RParen, ")")?;
+        let return_type = if self.at(&TokenKind::Arrow) {
+            self.bump();
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+
+        if self.at(&TokenKind::LBrace) {
+            return Err(self.err(
+                "extern c fn não pode ter corpo — remova o bloco `{ … }`",
+            ));
+        }
+
+        let end = self.tokens[self.pos.saturating_sub(1)].end;
+        Ok(ExternCDecl {
+            name,
+            params,
+            return_type,
+            span: Span { start, end },
+        })
+    }
+
+    fn parse_param_list(&mut self) -> Result<Vec<Param>, ParseError> {
+        let mut params = Vec::new();
+        if self.at(&TokenKind::RParen) {
+            return Ok(params);
+        }
+        // Variadic `...` → DotDot then Dot (lexer has no `...` token).
+        if self.at(&TokenKind::DotDot) {
+            return Err(self.err(
+                "funções variádicas (`...`) não são suportadas em nAIce — declare aridade fixa",
+            ));
+        }
+        loop {
+            if self.at(&TokenKind::DotDot) {
+                return Err(self.err(
+                    "funções variádicas (`...`) não são suportadas em nAIce — declare aridade fixa",
+                ));
+            }
+            params.push(self.parse_param()?);
+            if self.at(&TokenKind::Comma) {
+                self.bump();
+                if self.at(&TokenKind::RParen) {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        Ok(params)
     }
 
     fn parse_param(&mut self) -> Result<Param, ParseError> {
@@ -776,6 +845,68 @@ mod tests {
             },
             other => panic!("expected call, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn parse_extern_c_fn() {
+        let src = r#"
+            extern c fn strlen(s: String) -> Int
+            extern c fn abs(x: CInt) -> CInt
+            fn main() {}
+        "#;
+        let prog = parse_ok(src);
+        assert_eq!(prog.items.len(), 3);
+        let Item::ExternC(e) = &prog.items[0] else {
+            panic!("expected ExternC");
+        };
+        assert_eq!(e.name, "strlen");
+        assert_eq!(e.params.len(), 1);
+        assert!(e.return_type.is_some());
+        let Item::ExternC(e2) = &prog.items[1] else {
+            panic!("expected ExternC abs");
+        };
+        assert_eq!(e2.name, "abs");
+        assert!(matches!(
+            &e2.params[0].ty,
+            TypeExpr::Named(n) if n == "CInt"
+        ));
+    }
+
+    #[test]
+    fn parse_extern_rejects_body() {
+        let src = r#"
+            extern c fn strlen(s: String) -> Int {
+                return 0
+            }
+        "#;
+        let err = parse_source_detailed(src).expect_err("body should fail");
+        assert!(
+            err.message.contains("corpo") || err.message.contains("bloco"),
+            "got: {}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn parse_extern_rejects_without_c() {
+        let src = "extern fn strlen(s: String) -> Int\n";
+        let err = parse_source_detailed(src).expect_err("missing c");
+        assert!(
+            err.message.contains("ABI") || err.message.contains("extern c"),
+            "got: {}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn parse_extern_rejects_variadic() {
+        let src = "extern c fn printf(fmt: String, ..)\n";
+        let err = parse_source_detailed(src).expect_err("variadic");
+        assert!(
+            err.message.contains("variádic") || err.message.contains("..."),
+            "got: {}",
+            err.message
+        );
     }
 
     #[test]
