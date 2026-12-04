@@ -178,7 +178,7 @@ fn main() {
 
 - **Python:** numbers only; not supported on Windows yet; release binaries do not ship the Python bridge (build from source)
 - **Linker:** nAIce uses `clang` to produce the executable — `clang` must be installed
-- Dynamic interpolated strings (`"x={n}"`) as values (e.g. passed to `strlen`) are not supported yet — only inside `print(...)`
+- Dynamic strings (interpolation / concatenation) are heap-allocated and **not freed** yet; automatic memory management (ownership) is planned
 
 ### Planned
 

@@ -178,7 +178,7 @@ fn main() {
 
 - **Python:** só números; ainda não funciona no Windows; os binários da release não incluem a ponte Python (é preciso compilar do código-fonte)
 - **Linker:** o nAIce usa `clang` para gerar o executável — é preciso ter `clang` instalado
-- Strings interpoladas dinâmicas (`"x={n}"`) como valor (ex.: passadas a `strlen`) ainda não são suportadas — só dentro de `print(...)`
+- Strings dinâmicas (interpolação / concatenação) são alocadas no heap e **ainda não são liberadas**; o gerenciamento automático (ownership) está planejado
 
 ### Planejado
 

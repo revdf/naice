@@ -1,0 +1,47 @@
+// Strings dinâmicas: interpolação como valor, comparação, concatenação, return
+
+extern c fn strlen(s: String) -> Int
+extern c fn getenv(name: String) -> String
+
+fn rotulo(n: Int) -> String {
+    return "item {n}"
+}
+
+fn main() {
+    let n = 7
+    let s = "x={n}"
+    print(s)
+    print("x={n}")
+
+    let a = "oi"
+    let b = "{a}"
+    if a == b {
+        print("conteudo igual")
+    }
+
+    let missing = getenv("NAICE_VAR_QUE_NAO_EXISTE")
+    if missing != a {
+        print("null-safe ok")
+    }
+
+    let ultima = ""
+    for i in 0..3 {
+        ultima = "i={i}"
+    }
+    print(ultima)
+
+    let r = rotulo(42)
+    print(r)
+    let rlen = strlen(r)
+    print("len rotulo = {rlen}")
+
+    let cat = "a" + "b" + "c"
+    print(cat)
+
+    print(true)
+    let flag = false
+    print("flag={flag}")
+
+    let big = 9000000000
+    print("{big}")
+}
