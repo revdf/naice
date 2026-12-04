@@ -1,6 +1,7 @@
 .vscode/**
 .vscode-test/**
 examples/**
+test/**
 node_modules/**
 *.vsix
 **/*.map

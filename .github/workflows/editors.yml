@@ -1,0 +1,38 @@
+name: editors
+
+on:
+  push:
+    paths:
+      - "editors/vscode/**"
+      - ".github/workflows/editors.yml"
+  pull_request:
+    paths:
+      - "editors/vscode/**"
+      - ".github/workflows/editors.yml"
+
+jobs:
+  vscode-extension:
+    name: grammar test · vsce package
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Grammar tokenization tests
+        run: npm test
+
+      - name: Package VSIX
+        run: npx @vscode/vsce package

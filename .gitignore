@@ -8,6 +8,7 @@
 .DS_Store
 naice.lock
 *.vsix
+editors/vscode/node_modules/
 
 # Artefatos gerados pelo `naice build`
 /hello
