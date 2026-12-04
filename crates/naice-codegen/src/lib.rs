@@ -618,7 +618,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 use_decl.path[0]
             ))),
             other => Err(CodegenError::new(format!(
-                "ecossistema de `use` desconhecido: {other}"
+                "ecossistema de `use` desconhecido: {other} — tente `use python.{other}` \
+                 ou `use c.{other}`"
             ))),
         }
     }
@@ -2340,6 +2341,22 @@ mod tests {
         assert!(
             out.contains("\\00"),
             "string deve terminar em \\0 no IR:\n{out}"
+        );
+    }
+
+    #[test]
+    fn use_unknown_ecosystem_hints_python_or_c() {
+        let program = parse_source(
+            r#"
+            use math
+            fn main() {}
+        "#,
+        )
+        .expect("parse");
+        let err = emit_ir(&program, "test").expect_err("ecossistema");
+        assert!(
+            err.message.contains("use python.math") && err.message.contains("use c.math"),
+            "{err}"
         );
     }
 }

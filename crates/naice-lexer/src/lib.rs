@@ -367,6 +367,9 @@ impl<'a> Lexer<'a> {
                         return Err(self.err("esperado '||'"));
                     }
                 }
+                b'#' => {
+                    return Err(self.lex_hash_directive());
+                }
                 _ => {
                     return Err(self.err(format!("caractere inesperado: {:?}", c as char)));
                 }
@@ -379,6 +382,60 @@ impl<'a> Lexer<'a> {
             });
         }
         Ok(tokens)
+    }
+
+    /// `#include <stdio.h>` → tip to `use c.stdio`. Leaves `#naice…` alone.
+    fn lex_hash_directive(&mut self) -> LexError {
+        let start = self.pos;
+        let rest = &self.bytes[self.pos..];
+
+        // Internal/future directives — do not rewrite as include tips.
+        if rest.starts_with(b"#naice") {
+            self.bump();
+            return self.err("caractere inesperado: '#'");
+        }
+
+        if rest.starts_with(b"#include") {
+            self.pos += b"#include".len();
+            while matches!(self.peek(), Some(b' ' | b'\t')) {
+                self.bump();
+            }
+            if self.peek() == Some(b'<') {
+                self.bump();
+                let hstart = self.pos;
+                while let Some(c) = self.peek() {
+                    if c == b'>' || c == b'\n' {
+                        break;
+                    }
+                    self.bump();
+                }
+                let header = std::str::from_utf8(&self.bytes[hstart..self.pos]).unwrap_or("");
+                let closed = self.peek() == Some(b'>');
+                if closed {
+                    self.bump();
+                }
+                let module = header
+                    .strip_suffix(".h")
+                    .unwrap_or(header)
+                    .trim()
+                    .to_string();
+                if !module.is_empty() && closed {
+                    return LexError {
+                        message: format!(
+                            "no nAIce, use `use c.{module}` em vez de `#include <{header}>`"
+                        ),
+                        offset: start,
+                    };
+                }
+            }
+            return LexError {
+                message: "no nAIce, use `use c.<modulo>` em vez de `#include`".into(),
+                offset: start,
+            };
+        }
+
+        self.bump();
+        self.err("caractere inesperado: '#'")
     }
 
     fn lex_ident_or_keyword(&mut self) -> Result<TokenKind, LexError> {
@@ -912,5 +969,32 @@ mod tests {
                 TokenKind::IntLit(10),
             ]
         );
+    }
+
+    #[test]
+    fn include_stdio_suggests_use_c_stdio() {
+        let err = tokenize("#include <stdio.h>\n").expect_err("include");
+        assert!(
+            err.message.contains("use c.stdio") && err.message.contains("#include"),
+            "{}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn include_math_suggests_use_c_math() {
+        let err = tokenize("#include <math.h>\n").expect_err("include");
+        assert!(err.message.contains("use c.math"), "{}", err.message);
+    }
+
+    #[test]
+    fn hash_naice_is_not_include_tip() {
+        let err = tokenize("#naice something\n").expect_err("hash");
+        assert!(
+            !err.message.contains("use c."),
+            "não deve sugerir use c para #naice: {}",
+            err.message
+        );
+        assert!(err.message.contains('#'), "{}", err.message);
     }
 }
