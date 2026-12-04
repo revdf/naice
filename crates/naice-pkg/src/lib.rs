@@ -34,12 +34,12 @@ impl LinkSection {
     pub fn validate(&self, file: &Path) -> Result<(), PkgError> {
         for lib in &self.libs {
             validate_link_lib(lib).map_err(|msg| PkgError {
-                message: format!("{msg} (em {})", file.display()),
+                message: format!("{msg} — [link].libs em {}", file.display()),
             })?;
         }
         for path in &self.search {
             validate_search_path(path).map_err(|msg| PkgError {
-                message: format!("{msg} (em {})", file.display()),
+                message: format!("{msg} — [link].search em {}", file.display()),
             })?;
         }
         Ok(())
@@ -128,16 +128,16 @@ pub fn find_naice_toml(start: &Path) -> Option<PathBuf> {
 /// Reject empty names, leading `-`, spaces, and `/`.
 pub fn validate_link_lib(name: &str) -> Result<(), String> {
     if name.is_empty() {
-        return Err("nome de biblioteca inválido em [link].libs: valor vazio".into());
+        return Err("nome de biblioteca inválido: valor vazio".into());
     }
     if name.starts_with('-') {
         return Err(format!(
-            "nome de biblioteca inválido em [link].libs: `{name}` (não pode começar com `-`)"
+            "nome de biblioteca inválido: `{name}` (não pode começar com `-`)"
         ));
     }
     if name.contains(' ') || name.contains('/') {
         return Err(format!(
-            "nome de biblioteca inválido em [link].libs: `{name}` (sem espaços nem `/`)"
+            "nome de biblioteca inválido: `{name}` (sem espaços nem `/`)"
         ));
     }
     Ok(())
@@ -146,11 +146,11 @@ pub fn validate_link_lib(name: &str) -> Result<(), String> {
 /// Reject empty paths and leading `-` (flag injection).
 pub fn validate_search_path(path: &str) -> Result<(), String> {
     if path.is_empty() {
-        return Err("caminho inválido em [link].search: valor vazio".into());
+        return Err("caminho de busca inválido: valor vazio".into());
     }
     if path.starts_with('-') {
         return Err(format!(
-            "caminho inválido em [link].search: `{path}` (não pode começar com `-`)"
+            "caminho de busca inválido: `{path}` (não pode começar com `-`)"
         ));
     }
     Ok(())

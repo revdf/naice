@@ -1,0 +1,7 @@
+// Demo: [link] no naice.toml + descoberta a partir de subpasta
+extern c fn cbrt(x: Float) -> Float
+
+fn main() {
+    let r = cbrt(8.0)
+    print("cbrt(8) = {r}")
+}

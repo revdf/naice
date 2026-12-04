@@ -9,6 +9,7 @@ description = "LLVM code generation backend for the nAIce language"
 [dependencies]
 naice-ast = { workspace = true }
 naice-bridge = { workspace = true }
+naice-pkg = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", default-features = false, features = ["llvm19-1", "target-x86", "target-aarch64", "target-arm"] }

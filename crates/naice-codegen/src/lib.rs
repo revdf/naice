@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use naice_bridge::c_abi::{self, BridgeType, CFunction};
+use naice_pkg::merge_link_libs;
 
 use inkwell::builder::Builder;
 use inkwell::context::Context;
@@ -127,34 +128,39 @@ struct Variable<'ctx> {
     ty: NaiceType,
 }
 
+/// Extra linker inputs from `naice.toml` `[link]` and CLI `--link`.
+#[derive(Debug, Clone, Default)]
+pub struct LinkRequest {
+    pub toml_libs: Vec<String>,
+    pub cli_libs: Vec<String>,
+    pub search: Vec<String>,
+    pub verbose: bool,
+}
+
 /// Compile a nAIce [`Program`] to native binary via LLVM.
 ///
-/// `link_libs` are extra libraries from the CLI (`--link`), merged with those
-/// collected from the C catalog (`link_lib`). `-lm` is always passed once.
+/// Libraries are merged as catalog `link_lib` → toml → CLI (`merge_link_libs`).
+/// `-lm` is always passed once. `search` paths become `-L` before all `-l`.
 pub fn compile_to_executable(
     program: &Program,
     module_name: &str,
     output_stem: &Path,
-    link_libs: &[String],
+    link: &LinkRequest,
 ) -> Result<CompileArtifacts, CodegenError> {
     let (ir, uses_python, catalog_libs) = emit_ir_and_object(program, module_name, output_stem)?;
     let ir_path = output_stem.with_extension("ll");
     let object_path = output_stem.with_extension("o");
     let binary_path = output_stem.to_path_buf();
 
-    let mut libs: HashSet<String> = HashSet::new();
-    for lib in catalog_libs {
-        libs.insert(lib);
-    }
-    for lib in link_libs {
-        libs.insert(lib.clone());
-    }
-    // `-lm` is always linked; avoid a duplicate `-lm` from catalog/CLI.
-    libs.remove("m");
-    let mut extra: Vec<String> = libs.into_iter().collect();
-    extra.sort();
-
-    link_with_clang(&object_path, &binary_path, uses_python, &extra)?;
+    let extra = merge_link_libs(&catalog_libs, &link.toml_libs, &link.cli_libs);
+    link_with_clang(
+        &object_path,
+        &binary_path,
+        uses_python,
+        &link.search,
+        &extra,
+        link.verbose,
+    )?;
     Ok(CompileArtifacts {
         ir,
         ir_path,
@@ -162,6 +168,29 @@ pub fn compile_to_executable(
         binary_path,
         uses_python,
     })
+}
+
+/// Build the clang argv after the program name (object, -o, -L*, -lm, -l*).
+///
+/// Used by the linker driver and unit-tested for order / dedup of `-l` flags.
+pub fn build_link_argv(
+    object_path: &Path,
+    binary_path: &Path,
+    search: &[String],
+    extra_libs: &[String],
+) -> Vec<String> {
+    let mut args = Vec::new();
+    args.push(object_path.display().to_string());
+    args.push("-o".into());
+    args.push(binary_path.display().to_string());
+    for path in search {
+        args.push(format!("-L{path}"));
+    }
+    args.push("-lm".into());
+    for lib in extra_libs {
+        args.push(format!("-l{lib}"));
+    }
+    args
 }
 
 /// Emit LLVM IR only (no object / link).
@@ -181,7 +210,7 @@ fn emit_ir_and_object(
     program: &Program,
     module_name: &str,
     output_stem: &Path,
-) -> Result<(String, bool, HashSet<String>), CodegenError> {
+) -> Result<(String, bool, Vec<String>), CodegenError> {
     let context = Context::create();
     let module = context.create_module(module_name);
     let builder = context.create_builder();
@@ -235,13 +264,14 @@ fn link_with_clang(
     object_path: &Path,
     binary_path: &Path,
     uses_python: bool,
+    search: &[String],
     extra_libs: &[String],
+    verbose: bool,
 ) -> Result<(), CodegenError> {
     let clang = std::env::var("CC").unwrap_or_else(|_| "clang".into());
     let mut cmd = Command::new(&clang);
-    cmd.arg(object_path).arg("-o").arg(binary_path).arg("-lm");
-    for lib in extra_libs {
-        cmd.arg(format!("-l{lib}"));
+    for arg in build_link_argv(object_path, binary_path, search, extra_libs) {
+        cmd.arg(arg);
     }
 
     if uses_python {
@@ -250,6 +280,14 @@ fn link_with_clang(
         cmd.arg(format!("-L{}", lib_dir.display()));
         cmd.arg("-lnaice_bridge");
         cmd.arg(format!("-Wl,-rpath,{}", rpath.display()));
+    }
+
+    if verbose {
+        let mut shown = vec![clang.clone()];
+        for arg in cmd.get_args() {
+            shown.push(arg.to_string_lossy().into_owned());
+        }
+        eprintln!("verbose: link: {}", shown.join(" "));
     }
 
     let output = cmd
@@ -261,7 +299,8 @@ fn link_with_clang(
             return Err(CodegenError {
                 message: format!(
                     "símbolo `{sym}` não encontrado no link — tente `naice build --link <lib>` \
-                     (ex.: `--link m`)\n\n--- saída do linker ---\n{stderr}"
+                     (ex.: `--link m`) ou declare em `[link]` no naice.toml\n\n\
+                     --- saída do linker ---\n{stderr}"
                 ),
                 code: "E004",
                 name: Some(sym),
@@ -366,8 +405,8 @@ struct Codegen<'ctx, 'a> {
     block_counter: usize,
     /// Return BridgeType for `extern c fn` / catalog symbols registered for direct calls.
     c_bridge_rets: HashMap<String, BridgeType>,
-    /// Extra linker libs from catalog `link_lib` (excluding the always-linked `m`).
-    extra_link_libs: HashSet<String>,
+    /// Extra linker libs from catalog `link_lib` (excluding the always-linked `m`), insertion order.
+    extra_link_libs: Vec<String>,
 }
 
 impl<'ctx, 'a> Codegen<'ctx, 'a> {
@@ -393,7 +432,7 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             str_counter: 0,
             block_counter: 0,
             c_bridge_rets: HashMap::new(),
-            extra_link_libs: HashSet::new(),
+            extra_link_libs: Vec::new(),
         }
     }
 
@@ -683,8 +722,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
     fn record_link_lib(&mut self, lib: Option<&str>) {
         if let Some(lib) = lib {
             // `-lm` is always passed by the linker driver; skip duplicates.
-            if lib != "m" {
-                self.extra_link_libs.insert(lib.to_string());
+            if lib != "m" && !self.extra_link_libs.iter().any(|x| x == lib) {
+                self.extra_link_libs.push(lib.to_string());
             }
         }
     }
@@ -2357,6 +2396,36 @@ mod tests {
         assert!(
             err.message.contains("use python.math") && err.message.contains("use c.math"),
             "{err}"
+        );
+    }
+
+    #[test]
+    fn build_link_argv_search_before_libs_and_merge_order() {
+        let catalog = vec!["foo".to_string()];
+        let toml = vec!["bar".to_string(), "m".to_string()];
+        let cli = vec!["bar".to_string(), "baz".to_string()];
+        let libs = merge_link_libs(&catalog, &toml, &cli);
+        assert_eq!(libs, vec!["foo", "bar", "baz"]);
+
+        let args = build_link_argv(
+            Path::new("out.o"),
+            Path::new("out"),
+            &["/opt/lib".into(), "/usr/local/lib".into()],
+            &libs,
+        );
+        assert_eq!(
+            args,
+            vec![
+                "out.o".to_string(),
+                "-o".to_string(),
+                "out".to_string(),
+                "-L/opt/lib".to_string(),
+                "-L/usr/local/lib".to_string(),
+                "-lm".to_string(),
+                "-lfoo".to_string(),
+                "-lbar".to_string(),
+                "-lbaz".to_string(),
+            ]
         );
     }
 }
