@@ -7,3 +7,5 @@ authors.workspace = true
 description = "NPMX — nAIce package manager (local registry / naice.toml)"
 
 [dependencies]
+serde = { workspace = true }
+toml = { workspace = true }

@@ -1,7 +1,10 @@
 //! NPMX — nAIce Package Manager (Phase 4: local registry via `naice.toml`).
 
+use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
 
 /// Errors from reading or updating a `naice.toml` manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +20,32 @@ impl std::fmt::Display for PkgError {
 
 impl std::error::Error for PkgError {}
 
+/// `[link]` section — extra libraries and search paths for the native linker.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct LinkSection {
+    #[serde(default)]
+    pub libs: Vec<String>,
+    #[serde(default)]
+    pub search: Vec<String>,
+}
+
+impl LinkSection {
+    /// Validate all entries; `file` is cited in error messages.
+    pub fn validate(&self, file: &Path) -> Result<(), PkgError> {
+        for lib in &self.libs {
+            validate_link_lib(lib).map_err(|msg| PkgError {
+                message: format!("{msg} (em {})", file.display()),
+            })?;
+        }
+        for path in &self.search {
+            validate_search_path(path).map_err(|msg| PkgError {
+                message: format!("{msg} (em {})", file.display()),
+            })?;
+        }
+        Ok(())
+    }
+}
+
 /// Minimal project manifest backed by `naice.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
@@ -24,10 +53,11 @@ pub struct Manifest {
     pub version: String,
     pub author: Option<String>,
     pub dependencies: Vec<(String, String)>,
+    pub link: LinkSection,
 }
 
 impl Manifest {
-    /// Parse package metadata and `[dependencies]` from TOML text.
+    /// Parse package metadata, `[dependencies]`, and `[link]` from TOML text.
     pub fn parse(contents: &str) -> Result<Self, PkgError> {
         let name =
             find_string_field(contents, "package", "name").unwrap_or_else(|| "unnamed".into());
@@ -36,13 +66,28 @@ impl Manifest {
         let author = find_string_field(contents, "package", "author")
             .or_else(|| find_first_author_array(contents));
         let dependencies = parse_dependencies(contents)?;
+        let link = parse_link_section(contents)?;
         Ok(Self {
             name,
             version,
             author,
             dependencies,
+            link,
         })
     }
+}
+
+/// Deserialize only the `[link]` table (missing → empty defaults).
+fn parse_link_section(contents: &str) -> Result<LinkSection, PkgError> {
+    #[derive(Deserialize, Default)]
+    struct File {
+        #[serde(default)]
+        link: LinkSection,
+    }
+    let file: File = toml::from_str(contents).map_err(|e| PkgError {
+        message: format!("erro ao parsear naice.toml: {e}"),
+    })?;
+    Ok(file.link)
 }
 
 /// Read `naice.toml` from `dir` (or `path` if it points at the file itself).
@@ -51,8 +96,89 @@ pub fn read_manifest(path: &Path) -> Result<(String, Manifest), PkgError> {
     let contents = fs::read_to_string(&file).map_err(|e| PkgError {
         message: format!("não foi possível ler {}: {e}", file.display()),
     })?;
-    let manifest = Manifest::parse(&contents)?;
+    let manifest = Manifest::parse(&contents).map_err(|e| PkgError {
+        message: format!("{} ({})", e.message, file.display()),
+    })?;
+    manifest.link.validate(&file)?;
     Ok((contents, manifest))
+}
+
+/// Walk from `start` upward looking for `naice.toml` (first match wins).
+///
+/// `start` may be a `.naice` file or a directory.
+pub fn find_naice_toml(start: &Path) -> Option<PathBuf> {
+    let mut dir = if start.is_file() {
+        start.parent()?.to_path_buf()
+    } else {
+        start.to_path_buf()
+    };
+
+    loop {
+        let candidate = dir.join("naice.toml");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if !dir.pop() {
+            break;
+        }
+    }
+    None
+}
+
+/// Reject empty names, leading `-`, spaces, and `/`.
+pub fn validate_link_lib(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("nome de biblioteca inválido em [link].libs: valor vazio".into());
+    }
+    if name.starts_with('-') {
+        return Err(format!(
+            "nome de biblioteca inválido em [link].libs: `{name}` (não pode começar com `-`)"
+        ));
+    }
+    if name.contains(' ') || name.contains('/') {
+        return Err(format!(
+            "nome de biblioteca inválido em [link].libs: `{name}` (sem espaços nem `/`)"
+        ));
+    }
+    Ok(())
+}
+
+/// Reject empty paths and leading `-` (flag injection).
+pub fn validate_search_path(path: &str) -> Result<(), String> {
+    if path.is_empty() {
+        return Err("caminho inválido em [link].search: valor vazio".into());
+    }
+    if path.starts_with('-') {
+        return Err(format!(
+            "caminho inválido em [link].search: `{path}` (não pode começar com `-`)"
+        ));
+    }
+    Ok(())
+}
+
+/// Merge link libraries: catalog → toml → CLI. Keep first occurrence; drop `m`
+/// (`-lm` is always passed by the linker driver).
+pub fn merge_link_libs(
+    catalog: impl IntoIterator<Item = impl AsRef<str>>,
+    toml_libs: &[String],
+    cli_libs: &[String],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for lib in catalog
+        .into_iter()
+        .map(|s| s.as_ref().to_string())
+        .chain(toml_libs.iter().cloned())
+        .chain(cli_libs.iter().cloned())
+    {
+        if lib == "m" {
+            continue;
+        }
+        if seen.insert(lib.clone()) {
+            out.push(lib);
+        }
+    }
+    out
 }
 
 /// Add `package` to `[dependencies]` in `naice.toml` and write it back.
@@ -84,7 +210,7 @@ pub fn add_dependency(manifest_path: &Path, package: &str) -> Result<String, Pkg
     Ok(package.to_string())
 }
 
-fn resolve_manifest_path(path: &Path) -> std::path::PathBuf {
+fn resolve_manifest_path(path: &Path) -> PathBuf {
     if path.is_file()
         || path
             .file_name()
@@ -301,5 +427,123 @@ version = "0.1.0"
         let updated = insert_dependency(toml, "numpy").unwrap();
         assert!(updated.contains("[dependencies]"));
         assert!(updated.contains("numpy = \"*\""));
+    }
+
+    #[test]
+    fn parse_without_link_section() {
+        let toml = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n";
+        let m = Manifest::parse(toml).unwrap();
+        assert!(m.link.libs.is_empty());
+        assert!(m.link.search.is_empty());
+    }
+
+    #[test]
+    fn parse_link_libs_only() {
+        let toml = r#"
+[package]
+name = "demo"
+
+[link]
+libs = ["sqlite3", "ssl"]
+"#;
+        let m = Manifest::parse(toml).unwrap();
+        assert_eq!(m.link.libs, vec!["sqlite3", "ssl"]);
+        assert!(m.link.search.is_empty());
+        m.link.validate(Path::new("naice.toml")).unwrap();
+    }
+
+    #[test]
+    fn parse_link_libs_and_search() {
+        let toml = r#"
+[package]
+name = "demo"
+
+[link]
+libs = ["sqlite3"]
+search = ["/opt/homebrew/lib", "/usr/local/lib"]
+"#;
+        let m = Manifest::parse(toml).unwrap();
+        assert_eq!(m.link.libs, vec!["sqlite3"]);
+        assert_eq!(
+            m.link.search,
+            vec!["/opt/homebrew/lib", "/usr/local/lib"]
+        );
+        m.link.validate(Path::new("proj/naice.toml")).unwrap();
+    }
+
+    #[test]
+    fn reject_lib_starting_with_dash() {
+        let link = LinkSection {
+            libs: vec!["-lm".into()],
+            search: vec![],
+        };
+        let err = link.validate(Path::new("naice.toml")).unwrap_err();
+        assert!(err.message.contains("-lm"), "{err}");
+        assert!(err.message.contains("naice.toml"), "{err}");
+    }
+
+    #[test]
+    fn reject_lib_with_space() {
+        let err = validate_link_lib("bad lib").unwrap_err();
+        assert!(err.contains("bad lib"), "{err}");
+    }
+
+    #[test]
+    fn reject_lib_with_slash() {
+        let err = validate_link_lib("foo/bar").unwrap_err();
+        assert!(err.contains("foo/bar"), "{err}");
+    }
+
+    #[test]
+    fn reject_empty_lib() {
+        let err = validate_link_lib("").unwrap_err();
+        assert!(err.contains("vazio"), "{err}");
+    }
+
+    #[test]
+    fn reject_search_starting_with_dash() {
+        let err = validate_search_path("-L/tmp").unwrap_err();
+        assert!(err.contains("-L/tmp"), "{err}");
+    }
+
+    #[test]
+    fn reject_empty_search() {
+        let err = validate_search_path("").unwrap_err();
+        assert!(err.contains("vazio"), "{err}");
+    }
+
+    #[test]
+    fn merge_link_libs_order_and_dedup() {
+        let catalog = vec!["foo".to_string(), "bar".to_string()];
+        let toml = vec!["bar".to_string(), "baz".to_string(), "m".to_string()];
+        let cli = vec!["baz".to_string(), "qux".to_string(), "foo".to_string()];
+        let merged = merge_link_libs(&catalog, &toml, &cli);
+        assert_eq!(merged, vec!["foo", "bar", "baz", "qux"]);
+        assert!(!merged.iter().any(|l| l == "m"));
+    }
+
+    #[test]
+    fn find_naice_toml_walks_up() {
+        let dir = tempfile_dir();
+        let nested = dir.join("a").join("b");
+        fs::create_dir_all(&nested).unwrap();
+        let manifest = dir.join("naice.toml");
+        fs::write(&manifest, "[package]\nname = \"x\"\n").unwrap();
+        let found = find_naice_toml(&nested.join("main.naice")).unwrap();
+        assert_eq!(found, manifest);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn tempfile_dir() -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "naice-pkg-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&p).unwrap();
+        p
     }
 }
