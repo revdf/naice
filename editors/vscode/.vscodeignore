@@ -1,0 +1,11 @@
+.vscode/**
+.vscode-test/**
+examples/**
+node_modules/**
+*.vsix
+**/*.map
+package-lock.json
+.gitignore
+.gitattributes
+yarn.lock
+pnpm-lock.yaml

@@ -1,0 +1,93 @@
+// Showcase — cobertura completa da gramática TextMate nAIce
+/* bloco de comentário
+   sem aninhamento */
+
+use c.math
+use python.math as pm
+import rust.crypto
+include wasm.component
+
+fn somar(a: Int, b: Int) -> Int {
+    return a + b
+}
+
+def calcular(x: Float, y: float) -> Float {
+    return x * y
+}
+
+func listar(itens: List[String]) -> void {
+    for i in 0..10 {
+        print(itens)
+    }
+}
+
+function demo(
+    nome: String,
+    idade: i32,
+    ativo: Bool,
+    notas: list[str],
+    valor: f64
+) -> Bool {
+    let a = 10
+    var b = 20
+    mut c = 30
+    const PI = 3.14
+
+    let t1 = true
+    let t2 = True
+    let f1 = false
+    let f2 = False
+    let n1 = none
+    let n2 = None
+    let n3 = null
+    let n4 = nil
+
+    let s = "texto com escapes \" \\ \n \t \r e literal \{ \} "
+    let msg = "Olá: {nome} idade={idade}"
+
+    let inteiro = 42
+    let flutuante = 3.1415
+    let faixa = 0..5
+
+    let soma = a + b - c * 2 / 3 % 4
+    let eq = a == b
+    let ne = a != b
+    let lt = a < b
+    let le = a <= b
+    let gt = a > b
+    let ge = a >= b
+    let e = a and b && ativo
+    let ou = a or b || ativo
+    let nao = not ativo
+    let bang = !ativo
+
+    if ativo {
+        print("ativo")
+    } else {
+        println("inativo")
+        printf("printf builtin")
+    }
+
+    while idade > 0 {
+        idade = idade - 1
+    }
+
+    let r = somar(1, 2)
+    let r2 = calcular(1.5, 2.5)
+    let raiz = c.math.sqrt(144.0)
+    let py = pm.sqrt(9.0)
+
+    let tipados: Int = 1
+    let texto: string = "ok"
+    let vetor: Vec[Int] = []
+    let vetor2: vector[i64] = []
+    let booleano: bool = true
+    let duplo: double = 1.0
+
+    return True
+}
+
+fn main() {
+    let ok = demo("nAIce", 1, true, [], 0.0)
+    print("showcase {ok}")
+}

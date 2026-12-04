@@ -7,6 +7,7 @@
 *.swo
 .DS_Store
 naice.lock
+*.vsix
 
 # Artefatos gerados pelo `naice build`
 /hello

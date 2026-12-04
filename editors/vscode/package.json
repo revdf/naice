@@ -1,0 +1,40 @@
+{
+  "name": "naice",
+  "displayName": "nAIce Language",
+  "description": "Syntax highlighting for the nAIce programming language (.naice)",
+  "version": "0.1.0",
+  "publisher": "revdf",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/revdf/naice"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "naice",
+        "aliases": [
+          "nAIce",
+          "naice"
+        ],
+        "extensions": [
+          ".naice"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "naice",
+        "scopeName": "source.naice",
+        "path": "./syntaxes/naice.tmLanguage.json"
+      }
+    ]
+  }
+}
