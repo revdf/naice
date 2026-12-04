@@ -156,6 +156,41 @@ pub fn validate_search_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Resolve `[link].search` entries relative to the directory that contains
+/// `naice.toml`. Absolute paths are left unchanged. Prefer a canonical absolute
+/// path when the filesystem entry exists.
+pub fn resolve_search_paths(
+    manifest_dir: &Path,
+    search: &[String],
+) -> Result<Vec<String>, String> {
+    let base = manifest_dir
+        .canonicalize()
+        .unwrap_or_else(|_| absolutize(manifest_dir));
+
+    let mut out = Vec::with_capacity(search.len());
+    for path in search {
+        validate_search_path(path)?;
+        let p = Path::new(path);
+        let joined = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            base.join(p)
+        };
+        let resolved = joined.canonicalize().unwrap_or(joined);
+        out.push(resolved.to_string_lossy().into_owned());
+    }
+    Ok(out)
+}
+
+fn absolutize(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    std::env::current_dir()
+        .map(|cwd| cwd.join(path))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// Merge link libraries: catalog → toml → CLI. Keep first occurrence; drop `m`
 /// (`-lm` is always passed by the linker driver).
 pub fn merge_link_libs(
@@ -532,6 +567,39 @@ search = ["/opt/homebrew/lib", "/usr/local/lib"]
         let found = find_naice_toml(&nested.join("main.naice")).unwrap();
         assert_eq!(found, manifest);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_search_dot_relative_to_manifest_dir() {
+        let dir = tempfile_dir();
+        fs::write(dir.join("naice.toml"), "[package]\nname = \"x\"\n").unwrap();
+        let abs = dir.canonicalize().unwrap();
+        let resolved = resolve_search_paths(&dir, &[".".into()]).unwrap();
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0], abs.to_string_lossy());
+        // Absolute entries pass through (canonicalized when they exist).
+        let abs_resolved = resolve_search_paths(&dir, &[abs.to_string_lossy().into()]).unwrap();
+        assert_eq!(abs_resolved[0], abs.to_string_lossy());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_search_link_demo_style_from_repo() {
+        // Mirrors examples/link_demo: search = ["."] must become the demo dir,
+        // not the process cwd.
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/link_demo");
+        let abs = manifest_dir.canonicalize().expect("examples/link_demo");
+        let resolved = resolve_search_paths(&manifest_dir, &[".".into()]).unwrap();
+        assert_eq!(resolved, vec![abs.to_string_lossy().into_owned()]);
+        let argv = {
+            // Sanity: linker argv would carry -L<abs>/…
+            format!("-L{}", resolved[0])
+        };
+        assert!(
+            argv.ends_with("examples/link_demo") || argv.contains("examples/link_demo"),
+            "{argv}"
+        );
     }
 
     fn tempfile_dir() -> PathBuf {

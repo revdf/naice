@@ -4,11 +4,13 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+use naice_ast::Diagnostic;
 use naice_codegen::{compile_to_executable, CompileArtifacts, LinkRequest};
 use naice_lexer::format_source;
 use naice_parser::parse_source_detailed;
 use naice_pkg::{
-    add_dependency, find_naice_toml, read_manifest, validate_link_lib, LinkSection,
+    add_dependency, find_naice_toml, read_manifest, resolve_search_paths, validate_link_lib,
+    LinkSection,
 };
 
 fn main() -> ExitCode {
@@ -122,7 +124,6 @@ fn parse_build_args(args: &[String]) -> Result<BuildOpts, String> {
                 let lib = args.get(i).ok_or_else(|| {
                     "uso: naice build <arquivo.naice> [--link <lib>]".to_string()
                 })?;
-                validate_link_lib(lib).map_err(|e| format!("--link: {e}"))?;
                 link_libs.push(lib.clone());
             }
             "--verbose" | "-v" => verbose = true,
@@ -161,7 +162,6 @@ fn parse_run_args(args: &[String]) -> Result<RunOpts, String> {
                 let lib = args
                     .get(i)
                     .ok_or_else(|| "uso: naice run <arquivo.naice> [--link <lib>]".to_string())?;
-                validate_link_lib(lib).map_err(|e| format!("--link: {e}"))?;
                 link_libs.push(lib.clone());
             }
             "--verbose" | "-v" => verbose = true,
@@ -215,7 +215,22 @@ fn file_label(input: &Path) -> String {
         .to_string()
 }
 
+fn emit_e007(message: impl Into<String>, file: impl Into<String>) {
+    Diagnostic::at_file("E007", message, file).emit();
+}
+
+fn validate_cli_libs(libs: &[String]) -> Result<(), CompileError> {
+    for lib in libs {
+        if let Err(msg) = validate_link_lib(lib) {
+            emit_e007(msg, "<cli>");
+            return Err(CompileError::Diagnosed);
+        }
+    }
+    Ok(())
+}
+
 /// Load `[link]` from the nearest `naice.toml` above the source file (if any).
+/// Relative `search` paths are resolved against the manifest directory.
 fn load_project_link(input: &Path, verbose: bool) -> Result<LinkSection, CompileError> {
     let Some(manifest_path) = find_naice_toml(input) else {
         if verbose {
@@ -231,7 +246,23 @@ fn load_project_link(input: &Path, verbose: bool) -> Result<LinkSection, Compile
         eprintln!("verbose: naice.toml = {}", manifest_path.display());
     }
 
-    let (_raw, manifest) = read_manifest(&manifest_path).map_err(|e| CompileError::Other(e.message))?;
+    let (_raw, mut manifest) = read_manifest(&manifest_path).map_err(|e| {
+        emit_e007(e.message, manifest_path.display().to_string());
+        CompileError::Diagnosed
+    })?;
+
+    let manifest_dir = manifest_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."));
+    let resolved = resolve_search_paths(manifest_dir, &manifest.link.search).map_err(|msg| {
+        emit_e007(
+            format!("{msg} — [link].search em {}", manifest_path.display()),
+            manifest_path.display().to_string(),
+        );
+        CompileError::Diagnosed
+    })?;
+    manifest.link.search = resolved;
+
     if verbose && (!manifest.link.libs.is_empty() || !manifest.link.search.is_empty()) {
         eprintln!(
             "verbose: [link] libs={:?} search={:?}",
@@ -303,6 +334,9 @@ fn report_compile_error(err: CompileError) -> ExitCode {
 }
 
 fn cmd_build(opts: &BuildOpts) -> ExitCode {
+    if let Err(err) = validate_cli_libs(&opts.link_libs) {
+        return report_compile_error(err);
+    }
     let output_stem = resolve_output_stem(&opts.input, opts.output.as_deref());
     match compile_program(&opts.input, &output_stem, &opts.link_libs, opts.verbose) {
         Ok(artifacts) => {
@@ -316,6 +350,9 @@ fn cmd_build(opts: &BuildOpts) -> ExitCode {
 }
 
 fn cmd_run(opts: &RunOpts) -> ExitCode {
+    if let Err(err) = validate_cli_libs(&opts.link_libs) {
+        return report_compile_error(err);
+    }
     let stem = opts
         .input
         .file_stem()
