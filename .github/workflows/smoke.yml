@@ -1,0 +1,229 @@
+# End-to-end smoke test against published release binaries (not cargo-built).
+name: Smoke (release binaries)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to smoke-test (e.g. v0.2.0). Empty = latest release."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: smoke (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            asset_ext: tar.gz
+            archive: tar.gz
+
+          - name: macos-aarch64
+            os: macos-latest
+            asset_ext: tar.gz
+            archive: tar.gz
+
+          - name: windows-x86_64
+            os: windows-latest
+            asset_ext: zip
+            archive: zip
+
+    steps:
+      - name: Resolve tag / version
+        id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "release" ]]; then
+            TAG="${{ github.event.release.tag_name }}"
+          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="$(gh release view --repo "${{ github.repository }}" --json tagName -q .tagName)"
+          fi
+          case "$TAG" in
+            v*) VERSION="${TAG#v}" ;;
+            *) VERSION="$TAG"; TAG="v${TAG}" ;;
+          esac
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "asset=naice-${VERSION}-${{ matrix.name }}.${{ matrix.asset_ext }}" >> "$GITHUB_OUTPUT"
+          echo "Smoke-testing ${TAG} / ${VERSION} (${{ matrix.name }})"
+
+      - name: Checkout examples at tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Download release binary
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "${{ steps.meta.outputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --pattern "${{ steps.meta.outputs.asset }}" \
+            --dir dist
+          ls -la dist
+
+      - name: Extract binary (Unix)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf "dist/${{ steps.meta.outputs.asset }}" -C dist
+          chmod +x dist/naice
+          echo "${{ github.workspace }}/dist" >> "$GITHUB_PATH"
+
+      - name: Extract binary (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          Expand-Archive -Path "dist\${{ steps.meta.outputs.asset }}" -DestinationPath dist -Force
+          Get-ChildItem dist
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:GITHUB_WORKSPACE\dist"
+
+      - name: Install runtime deps (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang wget ca-certificates
+          wget https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 19
+          clang --version
+
+      - name: Install runtime deps (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          brew install llvm@19
+          brew link --force --overwrite llvm@19 || true
+          echo "$(brew --prefix llvm@19)/bin" >> "$GITHUB_PATH"
+          clang --version || "$(brew --prefix llvm@19)/bin/clang" --version
+
+      - name: Register clang (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang --version
+          which clang || where clang || true
+
+      - name: naice --version
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            NAICE="./dist/naice.exe"
+          else
+            NAICE="./dist/naice"
+          fi
+          "$NAICE" --version | tee version.txt
+          grep -F "${{ steps.meta.outputs.version }}" version.txt
+
+      - name: Run hello.naice
+        id: hello
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ runner.os }}" == "Windows" ]]; then NAICE="./dist/naice.exe"; else NAICE="./dist/naice"; fi
+          "$NAICE" run examples/hello.naice | tee out-hello.txt
+          grep -F "Hello, nAIce!" out-hello.txt
+
+      - name: Run calculadora.naice
+        id: calculadora
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ runner.os }}" == "Windows" ]]; then NAICE="./dist/naice.exe"; else NAICE="./dist/naice"; fi
+          "$NAICE" run examples/calculadora.naice | tee out-calculadora.txt
+
+      - name: Run extern_c.naice
+        id: extern_c
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ runner.os }}" == "Windows" ]]; then NAICE="./dist/naice.exe"; else NAICE="./dist/naice"; fi
+          "$NAICE" run examples/extern_c.naice | tee out-extern_c.txt
+
+      - name: Run strings.naice
+        id: strings
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ runner.os }}" == "Windows" ]]; then NAICE="./dist/naice.exe"; else NAICE="./dist/naice"; fi
+          "$NAICE" run examples/strings.naice | tee out-strings.txt
+          grep -F "9000000000" out-strings.txt
+          grep -F "true" out-strings.txt
+
+      - name: Run link_demo (verbose)
+        id: link_demo
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ runner.os }}" == "Windows" ]]; then NAICE="./dist/naice.exe"; else NAICE="./dist/naice"; fi
+          "$NAICE" run examples/link_demo/main.naice --verbose | tee out-link_demo.txt
+
+      - name: Job summary
+        if: always()
+        shell: bash
+        env:
+          HELLO: ${{ steps.hello.outcome }}
+          CALC: ${{ steps.calculadora.outcome }}
+          EXTERN: ${{ steps.extern_c.outcome }}
+          STRINGS: ${{ steps.strings.outcome }}
+          LINK: ${{ steps.link_demo.outcome }}
+        run: |
+          set -euo pipefail
+          mark() {
+            case "$1" in
+              success) echo "✅" ;;
+              *) echo "❌" ;;
+            esac
+          }
+          {
+            echo "## Smoke ${{ steps.meta.outputs.tag }} — ${{ matrix.name }}"
+            echo ""
+            echo "| Example | Result |"
+            echo "|---|---|"
+            echo "| hello.naice | $(mark "$HELLO") |"
+            echo "| calculadora.naice | $(mark "$CALC") |"
+            echo "| extern_c.naice | $(mark "$EXTERN") |"
+            echo "| strings.naice | $(mark "$STRINGS") |"
+            echo "| link_demo/main.naice | $(mark "$LINK") |"
+            echo "| interop.naice (Python) | ⏭️ pulado (ponte Python não vem na release) |"
+            echo ""
+            echo "Binary: \`${{ steps.meta.outputs.asset }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          fail=0
+          for o in "$HELLO" "$CALC" "$EXTERN" "$STRINGS" "$LINK"; do
+            if [[ "$o" != "success" ]]; then
+              fail=1
+            fi
+          done
+          if [[ "$fail" -ne 0 ]]; then
+            echo "One or more examples failed on ${{ matrix.name }}"
+            exit 1
+          fi
