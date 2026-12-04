@@ -11,7 +11,7 @@ name = "naice_bridge"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.29", features = ["auto-initialize"] }
+pyo3 = { version = "0.30", features = ["auto-initialize"] }
 
 [features]
 default = ["c-abi", "python"]
