@@ -1,0 +1,205 @@
+# Diagnóstico do segfault do naice.exe no Windows (branch diag/windows-crash).
+# Não altera o release.yml do main — só experimentos A/B/C.
+
+name: Diag Windows crash
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  diag:
+    name: ${{ matrix.variant }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: A-controle
+            mode: control
+          - variant: B-crt-static
+            mode: crt-static
+          - variant: C-stack-8mb
+            mode: stack
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install Python (PyO3)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install LLVM 19 (Windows)
+        shell: pwsh
+        run: |
+          $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/clang+llvm-19.1.7-x86_64-pc-windows-msvc.tar.xz"
+          $archive = "$env:TEMP\clang-llvm.tar.xz"
+          $dest = "C:\llvm19"
+
+          Write-Host "Baixando clang+llvm (com llvm-config)..."
+          Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing
+
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          tar -xJf $archive -C $dest --strip-components=1
+
+          if (-not (Test-Path "$dest\bin\llvm-config.exe")) {
+            Write-Error "llvm-config.exe nao encontrado em $dest\bin"
+            Get-ChildItem "$dest\bin" | Select-Object Name | Format-Table
+            exit 1
+          }
+
+          $version = & "$dest\bin\llvm-config.exe" --version
+          Write-Host "LLVM version: $version"
+
+          echo "LLVM_SYS_191_PREFIX=$dest" >> $env:GITHUB_ENV
+          echo "LIBCLANG_PATH=$dest\bin" >> $env:GITHUB_ENV
+          echo "$dest\bin" >> $env:GITHUB_PATH
+
+      - name: Provide libxml2s.lib (Windows)
+        shell: pwsh
+        run: |
+          $mode = "${{ matrix.mode }}"
+          if ($mode -eq "crt-static") {
+            # /MT — alinhado ao LLVM oficial e a RUSTFLAGS crt-static
+            $triplet = "x64-windows-static"
+          } else {
+            # Igual ao release.yml atual: estática com CRT dinâmico (/MD)
+            $triplet = "x64-windows-static-md"
+          }
+          Write-Host "vcpkg triplet: $triplet"
+          C:\vcpkg\vcpkg.exe install "libxml2[core]:$triplet"
+          $src = Get-ChildItem "C:\vcpkg\installed\$triplet\lib" -Filter "*xml2*.lib" | Select-Object -First 1
+          if (-not $src) {
+            Write-Error "libxml2 .lib nao encontrada no vcpkg ($triplet)"
+            Get-ChildItem "C:\vcpkg\installed\$triplet\lib"
+            exit 1
+          }
+          Write-Host "Usando $($src.FullName)"
+          Copy-Item $src.FullName "C:\llvm19\lib\libxml2s.lib"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: diag-windows-${{ matrix.variant }}
+
+      - name: Build release binary
+        id: build
+        shell: pwsh
+        run: |
+          $mode = "${{ matrix.mode }}"
+          if ($mode -eq "crt-static") {
+            $env:RUSTFLAGS = "-C target-feature=+crt-static"
+            Write-Host "RUSTFLAGS=$env:RUSTFLAGS"
+          } elseif ($mode -eq "stack") {
+            $env:RUSTFLAGS = "-C link-arg=/STACK:8388608"
+            Write-Host "RUSTFLAGS=$env:RUSTFLAGS"
+          } else {
+            Write-Host "RUSTFLAGS=(default, same as release.yml)"
+          }
+
+          # Captura stdout+stderr para detectar LNK4098 sem perder o log
+          $log = Join-Path $env:RUNNER_TEMP "cargo-build.log"
+          & cargo build --release --target x86_64-pc-windows-msvc *>&1 |
+            Tee-Object -FilePath $log
+          $buildExit = $LASTEXITCODE
+
+          $text = Get-Content $log -Raw
+          if ($text -match 'LNK4098') {
+            Write-Host "LNK4098_DETECTED=yes"
+            echo "lnk4098=yes" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Host "LNK4098_DETECTED=no"
+            echo "lnk4098=no" >> $env:GITHUB_OUTPUT
+          }
+
+          if ($buildExit -ne 0) {
+            Write-Error "cargo build failed with exit $buildExit"
+            exit $buildExit
+          }
+
+      - name: Run diagnostics (pwsh)
+        id: run
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $bin = "target\x86_64-pc-windows-msvc\release\naice.exe"
+          if (-not (Test-Path $bin)) {
+            Write-Error "naice.exe nao encontrado em $bin"
+            exit 1
+          }
+
+          function Invoke-Naice([string]$Label, [string[]]$NaiceArgs) {
+            Write-Host "==== $Label ===="
+            Write-Host "cmd: $bin $($NaiceArgs -join ' ')"
+            & $bin @NaiceArgs
+            $code = $LASTEXITCODE
+            if ($null -eq $code) { $code = 0 }
+            # unsigned 32-bit hex (ex.: C0000005)
+            $u = [uint32]$code
+            $hex = ("{0:X}" -f $u)
+            Write-Host ("EXIT_CODE_DEC={0}" -f $code)
+            Write-Host ("EXIT_CODE_HEX={0}" -f $hex)
+            return @{ label = $Label; code = $code; hex = $hex }
+          }
+
+          $results = @()
+
+          $v = Invoke-Naice "version" @("--version")
+          $results += $v
+          echo "version_hex=$($v.hex)" >> $env:GITHUB_OUTPUT
+
+          $h = Invoke-Naice "hello" @("run", "examples/hello.naice")
+          $results += $h
+          echo "hello_hex=$($h.hex)" >> $env:GITHUB_OUTPUT
+          $helloOk = ($h.code -eq 0)
+
+          if ($helloOk) {
+            $e = Invoke-Naice "extern_c" @("run", "examples/extern_c.naice")
+            $results += $e
+            echo "extern_c_hex=$($e.hex)" >> $env:GITHUB_OUTPUT
+
+            $s = Invoke-Naice "strings" @("run", "examples/strings.naice")
+            $results += $s
+            echo "strings_hex=$($s.hex)" >> $env:GITHUB_OUTPUT
+          } else {
+            Write-Host "hello falhou — pulando extern_c e strings"
+            echo "extern_c_hex=SKIPPED" >> $env:GITHUB_OUTPUT
+            echo "strings_hex=SKIPPED" >> $env:GITHUB_OUTPUT
+          }
+
+          # Job Summary parcial
+          $lnk = "${{ steps.build.outputs.lnk4098 }}"
+          $summary = @"
+          ## ${{ matrix.variant }}
+
+          | Check | Result |
+          |---|---|
+          | LNK4098 | $lnk |
+          | --version | $($v.hex) |
+          | hello | $($h.hex) |
+          | extern_c | $(if ($helloOk) { ($results | Where-Object label -eq 'extern_c').hex } else { 'SKIPPED' }) |
+          | strings | $(if ($helloOk) { ($results | Where-Object label -eq 'strings').hex } else { 'SKIPPED' }) |
+
+          Códigos úteis: ``0`` = ok, ``C0000005`` = AV, ``C00000FD`` = stack overflow, ``C0000409`` = fail-fast/GS.
+          "@
+          $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+          # Falha o job se hello (ou version) não for 0 — para o resumo da matrix ficar vermelho
+          if ($v.code -ne 0 -or -not $helloOk) {
+            exit 1
+          }
+          $ext = $results | Where-Object label -eq 'extern_c'
+          $str = $results | Where-Object label -eq 'strings'
+          if (($ext -and $ext.code -ne 0) -or ($str -and $str.code -ne 0)) {
+            exit 1
+          }
