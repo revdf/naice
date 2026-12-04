@@ -1622,7 +1622,6 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 .map_err(|e| CodegenError::new(e.to_string()))?;
             Ok(NaiceValue::Bool(c))
         } else if matches!(lv.ty(), NaiceType::Str) || matches!(rv.ty(), NaiceType::Str) {
-            // String compare via pointer equality only (MVP).
             let lp = match lv {
                 NaiceValue::Str(p) => p,
                 _ => return Err(CodegenError::new("comparação de string inválida")),
@@ -1631,26 +1630,23 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 NaiceValue::Str(p) => p,
                 _ => return Err(CodegenError::new("comparação de string inválida")),
             };
-            let li = self
-                .builder
-                .build_ptr_to_int(lp, self.i64(), "sp.l")
-                .map_err(|e| CodegenError::new(e.to_string()))?;
-            let ri = self
-                .builder
-                .build_ptr_to_int(rp, self.i64(), "sp.r")
-                .map_err(|e| CodegenError::new(e.to_string()))?;
-            let pred = match op {
-                BinaryOp::Eq => IntPredicate::EQ,
-                BinaryOp::Ne => IntPredicate::NE,
-                _ => {
-                    return Err(CodegenError::new("strings só suportam == e != no MVP"));
+            match op {
+                BinaryOp::Eq | BinaryOp::Ne => {
+                    let eq = self.emit_str_eq(lp, rp)?;
+                    if matches!(op, BinaryOp::Ne) {
+                        let n = self
+                            .builder
+                            .build_not(eq, "sneq")
+                            .map_err(|e| CodegenError::new(e.to_string()))?;
+                        Ok(NaiceValue::Bool(n))
+                    } else {
+                        Ok(NaiceValue::Bool(eq))
+                    }
                 }
-            };
-            let c = self
-                .builder
-                .build_int_compare(pred, li, ri, "scmp")
-                .map_err(|e| CodegenError::new(e.to_string()))?;
-            Ok(NaiceValue::Bool(c))
+                _ => Err(CodegenError::new(
+                    "strings só suportam == e != — use comparação de conteúdo, não ordenação",
+                )),
+            }
         } else {
             let li = self.to_int(lv)?;
             let ri = self.to_int(rv)?;
@@ -1959,6 +1955,124 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
     }
 
+    fn ensure_strcmp(&mut self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("strcmp") {
+            return f;
+        }
+        let ptr = self.ptr_ty();
+        let ty = self.i32().fn_type(
+            &[
+                BasicMetadataTypeEnum::from(ptr),
+                BasicMetadataTypeEnum::from(ptr),
+            ],
+            false,
+        );
+        self.module.add_function("strcmp", ty, None)
+    }
+
+    /// Null-safe content equality: both null → equal; one null → unequal; else `strcmp == 0`.
+    fn emit_str_eq(
+        &mut self,
+        left: PointerValue<'ctx>,
+        right: PointerValue<'ctx>,
+    ) -> Result<IntValue<'ctx>, CodegenError> {
+        let function = self
+            .current_fn
+            .ok_or_else(|| CodegenError::new("strcmp fora de função"))?;
+
+        let both_bb = self.context.append_basic_block(function, "str.both_null");
+        let check_one_bb = self.context.append_basic_block(function, "str.check_one");
+        let one_bb = self.context.append_basic_block(function, "str.one_null");
+        let cmp_bb = self.context.append_basic_block(function, "str.strcmp");
+        let merge_bb = self.context.append_basic_block(function, "str.eq.merge");
+
+        let l_null = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                self.builder
+                    .build_ptr_to_int(left, self.i64(), "l.i")
+                    .map_err(|e| CodegenError::new(e.to_string()))?,
+                self.i64().const_int(0, false),
+                "l.null",
+            )
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        let r_null = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                self.builder
+                    .build_ptr_to_int(right, self.i64(), "r.i")
+                    .map_err(|e| CodegenError::new(e.to_string()))?,
+                self.i64().const_int(0, false),
+                "r.null",
+            )
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        let both = self
+            .builder
+            .build_and(l_null, r_null, "both.null")
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        let either = self
+            .builder
+            .build_or(l_null, r_null, "either.null")
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+
+        self.builder
+            .build_conditional_branch(both, both_bb, check_one_bb)
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+
+        self.builder.position_at_end(both_bb);
+        self.builder
+            .build_unconditional_branch(merge_bb)
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+
+        self.builder.position_at_end(check_one_bb);
+        self.builder
+            .build_conditional_branch(either, one_bb, cmp_bb)
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+
+        self.builder.position_at_end(one_bb);
+        self.builder
+            .build_unconditional_branch(merge_bb)
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+
+        self.builder.position_at_end(cmp_bb);
+        let strcmp = self.ensure_strcmp();
+        let call = self
+            .builder
+            .build_call(strcmp, &[left.into(), right.into()], "strcmp")
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        let cmp_i32 = call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("strcmp sem retorno"))?
+            .into_int_value();
+        let cmp_eq = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                cmp_i32,
+                self.i32().const_int(0, false),
+                "strcmp.eq",
+            )
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        self.builder
+            .build_unconditional_branch(merge_bb)
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+
+        self.builder.position_at_end(merge_bb);
+        let phi = self
+            .builder
+            .build_phi(self.bool_ty(), "str.eq")
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        phi.add_incoming(&[
+            (&self.bool_ty().const_int(1, false), both_bb),
+            (&self.bool_ty().const_int(0, false), one_bb),
+            (&cmp_eq, cmp_bb),
+        ]);
+        Ok(phi.as_basic_value().into_int_value())
+    }
+
     fn coerce(
         &self,
         val: NaiceValue<'ctx>,
@@ -2110,6 +2224,21 @@ mod tests {
         assert!(out.contains("declare i32 @printf"), "{out}");
         assert!(out.contains("Hello, nAIce!"), "{out}");
         assert!(out.contains("define i32 @main"), "{out}");
+    }
+
+    #[test]
+    fn string_eq_uses_strcmp() {
+        let out = ir(r#"
+            fn main() {
+                let a = "oi"
+                let b = "oi"
+                if a == b {
+                    print("eq")
+                }
+            }
+        "#);
+        assert!(out.contains("declare i32 @strcmp"), "{out}");
+        assert!(out.contains("call i32 @strcmp"), "{out}");
     }
 
     #[test]
