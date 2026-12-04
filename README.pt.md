@@ -139,7 +139,7 @@ O lexer aceita sinônimos de todas as grandes linguagens e normaliza com `naice 
 | `c.math` | `sqrt`, `sin`, `cos`, `tan`, `log`, `exp`, `fabs`, `floor`, `ceil`, `pow` |
 | `c.stdio` | `puts`, `putchar` |
 
-**`extern c fn`** — declare qualquer símbolo C e chame direto. Tipos aceitos: `Int` (i64), `CInt` (`int` do C / i32), `Float`, `String`, `void`. Use `--link <lib>` para bibliotecas extras (repetível). `Bool` é recusado em assinaturas extern (prefira `CInt`).
+**`extern c fn`** — declare qualquer símbolo C e chame direto. Tipos aceitos: `Int` (i64), `CInt` (`int` do C / i32), `Float`, `String`, `void`. Bibliotecas extras vêm de `[link]` no `naice.toml` e/ou `--link <lib>` na CLI (repetível; os valores se somam). `Bool` é recusado em assinaturas extern (prefira `CInt`).
 
 ```naice
 extern c fn strlen(s: String) -> Int
@@ -149,6 +149,19 @@ fn main() {
     print("len = {n}")
 }
 ```
+
+Declare as bibliotecas do projeto uma vez no `naice.toml` (descoberta subindo a partir do arquivo `.naice`):
+
+```toml
+[package]
+name = "meu-app"
+
+[link]
+libs = ["sqlite3"]              # → -lsqlite3
+search = ["/opt/homebrew/lib"]  # → -L/opt/homebrew/lib (opcional)
+```
+
+Veja `examples/link_demo/` para um exemplo executável. Use `naice run --verbose …` para imprimir o comando completo do clang.
 
 **`use python.<modulo>`** — chama funções Python que recebem e devolvem números (ex.: `python.math.sqrt`):
 
@@ -166,7 +179,6 @@ fn main() {
 - **Python:** só números; ainda não funciona no Windows; os binários da release não incluem a ponte Python (é preciso compilar do código-fonte)
 - **Linker:** o nAIce usa `clang` para gerar o executável — é preciso ter `clang` instalado
 - Strings interpoladas dinâmicas (`"x={n}"`) como valor (ex.: passadas a `strlen`) ainda não são suportadas — só dentro de `print(...)`
-- `[link]` no `naice.toml` ainda não está implementado (use `--link` na CLI)
 
 ### Planejado
 

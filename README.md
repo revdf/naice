@@ -139,7 +139,7 @@ The lexer accepts synonyms from every major language and normalizes with `naice 
 | `c.math` | `sqrt`, `sin`, `cos`, `tan`, `log`, `exp`, `fabs`, `floor`, `ceil`, `pow` |
 | `c.stdio` | `puts`, `putchar` |
 
-**`extern c fn`** — declare any C symbol and call it directly. Accepted types: `Int` (i64), `CInt` (C `int` / i32), `Float`, `String`, `void`. Use `--link <lib>` for extra libraries (repeatable). `Bool` is rejected in extern signatures (prefer `CInt`).
+**`extern c fn`** — declare any C symbol and call it directly. Accepted types: `Int` (i64), `CInt` (C `int` / i32), `Float`, `String`, `void`. Extra libraries come from `[link]` in `naice.toml` and/or `--link <lib>` on the CLI (repeatable; values are merged). `Bool` is rejected in extern signatures (prefer `CInt`).
 
 ```naice
 extern c fn strlen(s: String) -> Int
@@ -149,6 +149,19 @@ fn main() {
     print("len = {n}")
 }
 ```
+
+Declare project libraries once in `naice.toml` (discovered by walking up from the `.naice` file):
+
+```toml
+[package]
+name = "meu-app"
+
+[link]
+libs = ["sqlite3"]              # → -lsqlite3
+search = ["/opt/homebrew/lib"]  # → -L/opt/homebrew/lib (optional)
+```
+
+See `examples/link_demo/` for a runnable sample. Use `naice run --verbose …` to print the full clang link command.
 
 **`use python.<module>`** — call Python functions that take and return numbers (e.g. `python.math.sqrt`):
 
@@ -166,7 +179,6 @@ fn main() {
 - **Python:** numbers only; not supported on Windows yet; release binaries do not ship the Python bridge (build from source)
 - **Linker:** nAIce uses `clang` to produce the executable — `clang` must be installed
 - Dynamic interpolated strings (`"x={n}"`) as values (e.g. passed to `strlen`) are not supported yet — only inside `print(...)`
-- `[link]` in `naice.toml` is not implemented yet (use `--link` on the CLI)
 
 ### Planned
 
