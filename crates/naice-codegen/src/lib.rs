@@ -1827,9 +1827,10 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         self.str_counter += 1;
         match val {
             NaiceValue::Int(v) => {
+                // `%lld` is portable for i64 on Linux/macOS/Windows (clang).
                 let fmt = self
                     .builder
-                    .build_global_string_ptr("%ld\n", &format!("fmt.{}", self.str_counter))
+                    .build_global_string_ptr("%lld\n", &format!("fmt.{}", self.str_counter))
                     .map_err(|e| CodegenError::new(e.to_string()))?;
                 self.builder
                     .build_call(
@@ -1853,19 +1854,15 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .map_err(|e| CodegenError::new(e.to_string()))?;
             }
             NaiceValue::Bool(v) => {
-                // print 1/0
                 let fmt = self
                     .builder
-                    .build_global_string_ptr("%d\n", &format!("fmt.{}", self.str_counter))
+                    .build_global_string_ptr("%s\n", &format!("fmt.{}", self.str_counter))
                     .map_err(|e| CodegenError::new(e.to_string()))?;
-                let as_i32 = self
-                    .builder
-                    .build_int_z_extend(*v, self.i32(), "bool.i32")
-                    .map_err(|e| CodegenError::new(e.to_string()))?;
+                let word = self.bool_cstr(*v)?;
                 self.builder
                     .build_call(
                         self.printf,
-                        &[fmt.as_pointer_value().into(), as_i32.into()],
+                        &[fmt.as_pointer_value().into(), word.into()],
                         "print.b",
                     )
                     .map_err(|e| CodegenError::new(e.to_string()))?;
@@ -1905,9 +1902,9 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 StringPart::Expr(e) => {
                     let v = self.emit_expr(e)?;
                     match v.ty() {
-                        NaiceType::Int => fmt.push_str("%ld"),
+                        NaiceType::Int => fmt.push_str("%lld"),
                         NaiceType::Float => fmt.push_str("%g"),
-                        NaiceType::Bool => fmt.push_str("%d"),
+                        NaiceType::Bool => fmt.push_str("%s"),
                         NaiceType::Str => fmt.push_str("%s"),
                     }
                     values.push(v);
@@ -1924,22 +1921,42 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
 
         let mut call_args: Vec<BasicMetadataValueEnum> = vec![fmt_g.as_pointer_value().into()];
         for v in values {
-            match v {
-                NaiceValue::Bool(b) => {
-                    let as_i32 = self
-                        .builder
-                        .build_int_z_extend(b, self.i32(), "bool.i32")
-                        .map_err(|e| CodegenError::new(e.to_string()))?;
-                    call_args.push(as_i32.into());
-                }
-                other => call_args.push(other.as_basic().into()),
-            }
+            call_args.push(self.printf_arg(v)?.into());
         }
 
         self.builder
             .build_call(self.printf, &call_args, "print.interp")
             .map_err(|e| CodegenError::new(e.to_string()))?;
         Ok(())
+    }
+
+    /// `true` / `false` C strings for Bool formatting (`%s`).
+    fn bool_cstr(&mut self, v: IntValue<'ctx>) -> Result<PointerValue<'ctx>, CodegenError> {
+        self.str_counter += 1;
+        let t = self
+            .builder
+            .build_global_string_ptr("true", &format!("bool.t.{}", self.str_counter))
+            .map_err(|e| CodegenError::new(e.to_string()))?
+            .as_pointer_value();
+        let f = self
+            .builder
+            .build_global_string_ptr("false", &format!("bool.f.{}", self.str_counter))
+            .map_err(|e| CodegenError::new(e.to_string()))?
+            .as_pointer_value();
+        self.builder
+            .build_select(v, t, f, "bool.cstr")
+            .map_err(|e| CodegenError::new(e.to_string()))
+            .map(|v| v.into_pointer_value())
+    }
+
+    fn printf_arg(
+        &mut self,
+        v: NaiceValue<'ctx>,
+    ) -> Result<BasicMetadataValueEnum<'ctx>, CodegenError> {
+        match v {
+            NaiceValue::Bool(b) => Ok(self.bool_cstr(b)?.into()),
+            other => Ok(other.as_basic().into()),
+        }
     }
 
     fn coerce(
@@ -2093,6 +2110,22 @@ mod tests {
         assert!(out.contains("declare i32 @printf"), "{out}");
         assert!(out.contains("Hello, nAIce!"), "{out}");
         assert!(out.contains("define i32 @main"), "{out}");
+    }
+
+    #[test]
+    fn print_uses_lld_and_bool_words() {
+        let out = ir(r#"
+            fn main() {
+                let n = 9000000000
+                print("{n}")
+                print(true)
+                print(false)
+            }
+        "#);
+        assert!(out.contains("%lld"), "{out}");
+        assert!(!out.contains("%ld\n") && !out.contains("\"%ld\""), "{out}");
+        assert!(out.contains("true"), "{out}");
+        assert!(out.contains("false"), "{out}");
     }
 
     #[test]
