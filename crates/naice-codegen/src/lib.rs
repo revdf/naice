@@ -1449,19 +1449,23 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 Ok(NaiceValue::Str(g.as_pointer_value()))
             }
             Expr::InterpolatedString(parts) => {
-                // Materialize only if all parts are text; otherwise print handles it.
+                // Text-only → global literal; with exprs → heap via emit_str_alloc.
                 let mut buf = String::new();
+                let mut has_expr = false;
                 for part in parts {
                     match part {
                         StringPart::Text(t) => buf.push_str(t),
                         StringPart::Expr(_) => {
-                            return Err(CodegenError::new(
-                                "string interpolada só é suportada como argumento de print()",
-                            ));
+                            has_expr = true;
+                            break;
                         }
                     }
                 }
-                self.emit_expr(&Expr::String(buf))
+                if !has_expr {
+                    return self.emit_expr(&Expr::String(buf));
+                }
+                let (fmt, values) = self.build_interp_format(parts)?;
+                self.materialize_formatted(&fmt, values)
             }
             Expr::Ident(name) => self.load_var(name),
             Expr::Unary { op, expr } => self.emit_unary(*op, expr),
@@ -1881,7 +1885,31 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
     }
 
     fn printf_interpolated(&mut self, parts: &[StringPart]) -> Result<(), CodegenError> {
-        // Build format string and argument list at compile time.
+        let (mut fmt, values) = self.build_interp_format(parts)?;
+        fmt.push('\n');
+
+        self.str_counter += 1;
+        let fmt_g = self
+            .builder
+            .build_global_string_ptr(&fmt, &format!("fmt.{}", self.str_counter))
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+
+        let mut call_args: Vec<BasicMetadataValueEnum> = vec![fmt_g.as_pointer_value().into()];
+        for v in values {
+            call_args.push(self.printf_arg(v)?.into());
+        }
+
+        self.builder
+            .build_call(self.printf, &call_args, "print.interp")
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Shared format builder for `print("…{x}…")` and `let s = "…{x}…"`.
+    fn build_interp_format(
+        &mut self,
+        parts: &[StringPart],
+    ) -> Result<(String, Vec<NaiceValue<'ctx>>), CodegenError> {
         let mut fmt = String::new();
         let mut values: Vec<NaiceValue<'ctx>> = Vec::new();
         for part in parts {
@@ -1907,23 +1935,122 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 }
             }
         }
-        fmt.push('\n');
+        Ok((fmt, values))
+    }
 
+    /// Single allocation point for dynamic strings (MVP: libc `malloc`, never freed).
+    ///
+    /// Limitation: heap strings leak until process exit. Future ownership inference
+    /// should replace only this helper — all dynamic string paths must call it.
+    fn emit_str_alloc(
+        &mut self,
+        size: IntValue<'ctx>,
+    ) -> Result<PointerValue<'ctx>, CodegenError> {
+        let malloc = self.ensure_malloc();
+        let call = self
+            .builder
+            .build_call(malloc, &[size.into()], "str.alloc")
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        Ok(call
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("malloc sem retorno"))?
+            .into_pointer_value())
+    }
+
+    fn ensure_malloc(&mut self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("malloc") {
+            return f;
+        }
+        let ty = self
+            .ptr_ty()
+            .fn_type(&[BasicMetadataTypeEnum::from(self.i64())], false);
+        self.module.add_function("malloc", ty, None)
+    }
+
+    fn ensure_snprintf(&mut self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("snprintf") {
+            return f;
+        }
+        let ptr = self.ptr_ty();
+        let ty = self.i32().fn_type(
+            &[
+                BasicMetadataTypeEnum::from(ptr),
+                BasicMetadataTypeEnum::from(self.i64()),
+                BasicMetadataTypeEnum::from(ptr),
+            ],
+            true,
+        );
+        self.module.add_function("snprintf", ty, None)
+    }
+
+    /// Materialize an interpolated / formatted string as a NUL-terminated heap value.
+    fn materialize_formatted(
+        &mut self,
+        fmt: &str,
+        values: Vec<NaiceValue<'ctx>>,
+    ) -> Result<NaiceValue<'ctx>, CodegenError> {
         self.str_counter += 1;
         let fmt_g = self
             .builder
-            .build_global_string_ptr(&fmt, &format!("fmt.{}", self.str_counter))
+            .build_global_string_ptr(fmt, &format!("mfmt.{}", self.str_counter))
             .map_err(|e| CodegenError::new(e.to_string()))?;
 
-        let mut call_args: Vec<BasicMetadataValueEnum> = vec![fmt_g.as_pointer_value().into()];
+        let mut var_args: Vec<BasicMetadataValueEnum> = Vec::new();
         for v in values {
-            call_args.push(self.printf_arg(v)?.into());
+            var_args.push(self.printf_arg(v)?.into());
         }
 
-        self.builder
-            .build_call(self.printf, &call_args, "print.interp")
+        let snprintf = self.ensure_snprintf();
+        let null_ptr = self.ptr_ty().const_null();
+        let mut measure_args: Vec<BasicMetadataValueEnum> = vec![
+            null_ptr.into(),
+            self.i64().const_int(0, false).into(),
+            fmt_g.as_pointer_value().into(),
+        ];
+        measure_args.extend_from_slice(&var_args);
+
+        let measure = self
+            .builder
+            .build_call(snprintf, &measure_args, "snprintf.len")
             .map_err(|e| CodegenError::new(e.to_string()))?;
-        Ok(())
+        let needed_i32 = measure
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("snprintf sem retorno"))?
+            .into_int_value();
+        // Treat negative as 0; then +1 for NUL.
+        let zero = self.i32().const_int(0, false);
+        let is_neg = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, needed_i32, zero, "sn.neg")
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        let nonneg = self
+            .builder
+            .build_select(is_neg, zero, needed_i32, "sn.nonneg")
+            .map_err(|e| CodegenError::new(e.to_string()))?
+            .into_int_value();
+        let needed64 = self
+            .builder
+            .build_int_z_extend(nonneg, self.i64(), "sn.i64")
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        let size = self
+            .builder
+            .build_int_add(needed64, self.i64().const_int(1, false), "sn.size")
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+
+        let buf = self.emit_str_alloc(size)?;
+        let mut write_args: Vec<BasicMetadataValueEnum> = vec![
+            buf.into(),
+            size.into(),
+            fmt_g.as_pointer_value().into(),
+        ];
+        write_args.extend_from_slice(&var_args);
+        self.builder
+            .build_call(snprintf, &write_args, "snprintf.write")
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+
+        Ok(NaiceValue::Str(buf))
     }
 
     /// `true` / `false` C strings for Bool formatting (`%s`).
@@ -2224,6 +2351,20 @@ mod tests {
         assert!(out.contains("declare i32 @printf"), "{out}");
         assert!(out.contains("Hello, nAIce!"), "{out}");
         assert!(out.contains("define i32 @main"), "{out}");
+    }
+
+    #[test]
+    fn interpolated_value_uses_malloc_snprintf() {
+        let out = ir(r#"
+            fn main() {
+                let n = 3
+                let s = "x={n}"
+                print(s)
+            }
+        "#);
+        assert!(out.contains("@malloc"), "{out}");
+        assert!(out.contains("@snprintf"), "{out}");
+        assert!(out.contains("call ptr @malloc"), "{out}");
     }
 
     #[test]
