@@ -5,6 +5,11 @@ name: Diag Windows crash
 
 on:
   workflow_dispatch:
+  # GitHub só registra workflow_dispatch a partir do default branch.
+  # Sem tocar no main: push nesta branch dispara o diagnóstico.
+  push:
+    branches:
+      - diag/windows-crash
 
 env:
   CARGO_TERM_COLOR: always
