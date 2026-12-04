@@ -1,0 +1,25 @@
+// Syntax at a Glance — runs with the current nAIce compiler
+
+use c.math
+
+extern c fn strlen(s: String) -> Int
+
+fn greet(name: String, times: Int) -> Int {
+    if times <= 0 {
+        print("skip")
+        return 0
+    } else {
+        for i in 0..times {
+            print("hello {name} #{i}")
+        }
+    }
+    return strlen(name)
+}
+
+fn main() {
+    let root = c.math.sqrt(144.0)
+    print("sqrt(144) = {root}")
+
+    let n = greet("nAIce", 3)
+    print("strlen(\"nAIce\") = {n}")
+}

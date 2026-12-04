@@ -3,7 +3,9 @@
 
 > Compile nativo. Escreva limpo. Interopere sem pedir licença.
 
-**nAIce** é uma linguagem de programação compilada e estaticamente tipada que combina a ergonomia do Python com a performance e segurança de memória do Rust — mais a primeira IA offline embarcada que aprende *o seu* estilo de código.
+[🇧🇷 Português](README.pt.md) | [🇺🇸 English](README.md)
+
+**nAIce** é uma linguagem de programação compilada e estaticamente tipada que combina a ergonomia do Python com a performance e a segurança de memória do Rust — mais uma IA offline embarcada *planejada* que aprende *o seu* estilo de código.
 
 ---
 
@@ -14,35 +16,40 @@ Toda linguagem força uma escolha. Python é legível mas lento. Rust é rápido
 A nAIce faz uma aposta diferente: **fundação rígida, superfície gentil.**
 
 - Compila para binários nativos via LLVM (sem VM, sem interpretador, sem GIL)
-- Segurança de memória por **Inferência de Propriedade** — sem `&`, `*`, ou `'lifetimes` no código do dia a dia
+- Segurança de memória por **Inferência de Propriedade** — sem `&`, `*` ou `'lifetimes` no código do dia a dia *(planejado)*
 - Sintaxe familiar para ~89% dos desenvolvedores do mundo (família C + Python)
-- Interoperabilidade nativa com C, Python, Rust, Go, Java, C#, JS e Swift
-- IA offline embarcada que aprende seu estilo — zero telemetria, zero nuvem
+- Interop com C e Python hoje; Rust, Go, Swift, C++ e mais planejados via C ABI
+- IA offline embarcada que aprende seu estilo — zero telemetria, zero nuvem *(planejado)*
 
 ---
 
-## Sintaxe em Destaque
+## Sintaxe em resumo
+
+O exemplo abaixo é `examples/glance.naice` e roda com o compilador atual:
 
 ```naice
-use python.numpy as np
-use rust.crypto
+use c.math
 
-fn analisar(valores: List[Float]) -> Float {
-    if valores.len() == 0 {
-        return 0.0
+extern c fn strlen(s: String) -> Int
+
+fn greet(name: String, times: Int) -> Int {
+    if times <= 0 {
+        print("skip")
+        return 0
+    } else {
+        for i in 0..times {
+            print("hello {name} #{i}")
+        }
     }
-
-    media = np.mean(valores)
-    assinatura = crypto.sha256(str(media))
-    print("Média: {media} | Hash: {assinatura}")
-
-    return media
+    return strlen(name)
 }
 
 fn main() {
-    let dados = [1.5, 2.3, 4.1, 3.8, 2.9]
-    let resultado = analisar(dados)
-    print("Resultado: {resultado}")
+    let root = c.math.sqrt(144.0)
+    print("sqrt(144) = {root}")
+
+    let n = greet("nAIce", 3)
+    print("strlen(\"nAIce\") = {n}")
 }
 ```
 
@@ -50,9 +57,9 @@ Sem ponto e vírgula. Sem indentação forçada. Chaves. Interpolação de strin
 
 ---
 
-## O Marcador `#naice` — Sintaxe Híbrida
+## O marcador `#naice` — Sintaxe híbrida *(planejado)*
 
-A nAIce introduz o `#naice`: uma anotação semântica processada em tempo de compilação. Escreva sua intenção em linguagem natural; o compilador preenche o código.
+A nAIce vai introduzir o `#naice`: uma anotação semântica processada em tempo de compilação. Escreva sua intenção em linguagem natural; o compilador preenche o código. **Ainda não implementado** — os trechos abaixo descrevem o desenho pretendido.
 
 ```naice
 fn sistema_pagamento() {
@@ -81,11 +88,13 @@ fn somar(a: Float, b: Float) -> Float { return a + b }
 #naice inserir as outras operações seguindo este mesmo padrão
 ```
 
-O compilador mostra um diff antes de inserir qualquer código gerado por IA. Você sempre decide.
+O compilador mostrará um diff antes de inserir qualquer código gerado por IA. Você sempre decide.
 
 ---
 
-## IA Offline Embarcada — naice-ai
+## IA offline embarcada — naice-ai *(planejado)*
+
+Os comandos CLI abaixo fazem parte do roadmap; **não estão disponíveis** no binário atual.
 
 ```bash
 naice ai --start                        # inicia o módulo de IA
@@ -103,7 +112,7 @@ naice ai --import perfil.naiceai        # importa em outra máquina
 
 ---
 
-## Sinônimos de Palavras-Chave — Escreva na Sua Linguagem
+## Sinônimos de palavras-chave — Escreva na sua linguagem
 
 O lexer aceita sinônimos de todas as grandes linguagens e normaliza com `naice fmt`:
 
@@ -121,15 +130,49 @@ O lexer aceita sinônimos de todas as grandes linguagens e normaliza com `naice 
 
 ## Interoperabilidade
 
+### Funciona hoje
+
+**`use c.math` / `use c.stdio`** — funções do catálogo:
+
+| Módulo | Funções |
+|---|---|
+| `c.math` | `sqrt`, `sin`, `cos`, `tan`, `log`, `exp`, `fabs`, `floor`, `ceil`, `pow` |
+| `c.stdio` | `puts`, `putchar` |
+
+**`extern c fn`** — declare qualquer símbolo C e chame direto. Tipos aceitos: `Int` (i64), `CInt` (`int` do C / i32), `Float`, `String`, `void`. Use `--link <lib>` para bibliotecas extras (repetível). `Bool` é recusado em assinaturas extern (prefira `CInt`).
+
 ```naice
-use c.stdio          // biblioteca padrão C — C ABI sem custo
-use c.math           // funções libm
-use python.numpy     // NumPy, pandas, PyTorch via CPython embutido
-use rust.crypto      // crates Rust via C ABI
-use wasm.component   // qualquer componente WebAssembly
+extern c fn strlen(s: String) -> Int
+
+fn main() {
+    let n = strlen("oi")
+    print("len = {n}")
+}
 ```
 
-Sem reescritas. Sem boilerplate de FFI. A ponte é parte da linguagem.
+**`use python.<modulo>`** — chama funções Python que recebem e devolvem números (ex.: `python.math.sqrt`):
+
+```naice
+use python.math
+
+fn main() {
+    let r = python.math.sqrt(9.0)
+    print("sqrt = {r}")
+}
+```
+
+### Limitações atuais
+
+- **Python:** só números; ainda não funciona no Windows; os binários da release não incluem a ponte Python (é preciso compilar do código-fonte)
+- **Linker:** o nAIce usa `clang` para gerar o executável — é preciso ter `clang` instalado
+- Strings interpoladas dinâmicas (`"x={n}"`) como valor (ex.: passadas a `strlen`) ainda não são suportadas — só dentro de `print(...)`
+- `[link]` no `naice.toml` ainda não está implementado (use `--link` na CLI)
+
+### Planejado
+
+- Objetos Python (NumPy, pandas, …)
+- Rust, Go, Swift e C++ via C ABI
+- WebAssembly
 
 ---
 
@@ -137,49 +180,66 @@ Sem reescritas. Sem boilerplate de FFI. A ponte é parte da linguagem.
 
 ```
 naice/
-├── naice-lexer/     # tokenizador com tabela de sinônimos
-├── naice-parser/    # parser ({ } sem ;)
-├── naice-ast/       # AST com IntentNode para #naice
-├── naice-codegen/   # backend LLVM via inkwell
-├── naice-bridge/    # C ABI · Python/pyo3 · Wasm/wasmtime
-├── naice-ai/        # runtime LLM offline + LoRA adapter + LSP
-└── naice-cli/       # naice build · fmt · add · ai · idea
+├── crates/
+│   ├── naice-lexer/     # tokenizador com tabela de sinônimos
+│   ├── naice-parser/    # parser ({ } sem ;)
+│   ├── naice-ast/       # AST + diagnósticos
+│   ├── naice-codegen/   # backend LLVM via inkwell
+│   ├── naice-bridge/    # catálogo C ABI · Python/pyo3 (números)
+│   ├── naice-pkg/       # naice.toml + `naice add`
+│   └── naice-cli/       # naice build · run · fmt · add
+├── editors/vscode/      # gramática TextMate + extensão VS Code
+└── examples/            # hello, calculadora, interop, extern_c, glance
 ```
+
+**Planejado:** `naice-ai` (LLM offline), ponte Wasm/wasmtime
 
 **Compilador:** escrito em Rust  
 **Backend:** LLVM 19 (via inkwell)  
-**Gerenciador de pacotes:** NPMX (`naice add <pacote>`, manifesto: `naice.toml`)
+**Gerenciador de pacotes:** NPMX (`naice add <pacote>`, manifesto: `naice.toml`) — MVP inicial
 
 ---
 
-## Status Atual
+## Status atual
 
 | Fase | Descrição | Status |
 |---|---|---|
 | Fase 0 | Filosofia, ZEN, especificação | ✅ Concluída |
 | Fase 1 | Lexer + Parser + binário Hello World | ✅ Concluída |
 | Fase 2 | Codegen completo: let, if, for, fn, aritmética | ✅ Concluída |
-| Fase 3 | C ABI + interop Python | 🔄 Em andamento |
-| Fase 4 | NPMX + naice fmt + tooling | ⏳ Planejada |
+| Fase 3 | C ABI + interop Python | 🔄 Parcial (C ABI + `extern c` ✅, Python só números) |
+| Fase 4 | NPMX + `naice fmt` + tooling | ✅ Concluída (MVP inicial) |
 | Fase 5.5 | naice-ai — IA offline embarcada | ⏳ Planejada |
 | Fase 6 | Rede distribuída (naice-network) | ⏳ Planejada |
+| Releases | Binários pré-compilados + extensão VS Code | ✅ Disponível |
 
 ---
 
-## Início Rápido
+## Início rápido
+
+### Opção 1 — baixar o binário da release
+
+1. Pegue um build em [GitHub Releases](https://github.com/revdf/naice/releases)
+2. Instale o **clang** (necessário para linkar executáveis)
+3. No **macOS**, instale também o LLVM 19: `brew install llvm@19`
+4. Observação: os binários da release **não** incluem a ponte Python — use a Opção 2 para `use python.*`
+
+### Opção 2 — compilar do código-fonte
 
 ```bash
 # Pré-requisitos: rustc 1.75+, cargo, llvm-19-dev, python3-dev, clang
 
-git clone https://github.com/SEU_USUARIO/naice
+git clone https://github.com/revdf/naice
 cd naice
 cargo build --release
 
-# Compile seu primeiro programa nAIce
-./target/release/naice build examples/hello.naice -o hello
-./hello
+./target/release/naice run examples/hello.naice
 # Hello, nAIce!
 ```
+
+### Extensão do VS Code
+
+Instale o `.vsix` em [`editors/vscode/`](editors/vscode/) (veja o README da pasta para empacotar) para highlight de `.naice`.
 
 ---
 
@@ -209,4 +269,6 @@ A linguagem é construída em público — acompanhe a jornada.
 
 ## Licença
 
-MIT License — veja [LICENSE](LICENSE)
+MIT License — Copyright (c) 2024 Rhaniere Evaristo Vieira
+
+Veja [LICENSE](LICENSE)

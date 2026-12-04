@@ -5,7 +5,7 @@
 
 [🇧🇷 Português](README.pt.md) | [🇺🇸 English](README.md)
 
-**nAIce** is a compiled, statically-typed programming language that combines the ergonomics of Python with the performance and memory safety of Rust — plus the first embedded offline AI assistant that learns *your* coding style.
+**nAIce** is a compiled, statically-typed programming language that combines the ergonomics of Python with the performance and memory safety of Rust — plus a planned embedded offline AI assistant that learns *your* coding style.
 
 ---
 
@@ -16,35 +16,40 @@ Every language forces a trade-off. Python is readable but slow. Rust is fast but
 nAIce makes a different bet: **rigid foundation, gentle surface.**
 
 - Compiles to native binaries via LLVM (no VM, no interpreter, no GIL)
-- Memory safety through **Ownership Inference** — no `&`, `*`, or `'lifetimes` in daily code
+- Memory safety through **Ownership Inference** — no `&`, `*`, or `'lifetimes` in daily code *(planned)*
 - Syntax familiar to ~89% of developers worldwide (C family + Python)
-- First-class interop with C, Python, Rust, Go, Java, C#, JS and Swift
-- Embedded offline AI that learns your style — zero telemetry, zero cloud
+- Interop with C and Python today; Rust, Go, Swift, C++ and more planned via C ABI
+- Embedded offline AI that learns your style — zero telemetry, zero cloud *(planned)*
 
 ---
 
 ## Syntax at a Glance
 
+The example below is `examples/glance.naice` and runs with the current compiler:
+
 ```naice
-use python.numpy as np
-use rust.crypto
+use c.math
 
-fn analyze(values: List[Float]) -> Float {
-    if values.len() == 0 {
-        return 0.0
+extern c fn strlen(s: String) -> Int
+
+fn greet(name: String, times: Int) -> Int {
+    if times <= 0 {
+        print("skip")
+        return 0
+    } else {
+        for i in 0..times {
+            print("hello {name} #{i}")
+        }
     }
-
-    mean = np.mean(values)
-    signature = crypto.sha256(str(mean))
-    print("Mean: {mean} | Hash: {signature}")
-
-    return mean
+    return strlen(name)
 }
 
 fn main() {
-    let data = [1.5, 2.3, 4.1, 3.8, 2.9]
-    let result = analyze(data)
-    print("Result: {result}")
+    let root = c.math.sqrt(144.0)
+    print("sqrt(144) = {root}")
+
+    let n = greet("nAIce", 3)
+    print("strlen(\"nAIce\") = {n}")
 }
 ```
 
@@ -52,9 +57,9 @@ No semicolons. No forced indentation. Curly braces. String interpolation. It jus
 
 ---
 
-## The `#naice` Marker — Hybrid Syntax
+## The `#naice` Marker — Hybrid Syntax *(planned)*
 
-nAIce introduces `#naice`: a semantic annotation processed at compile time. Write your intent in natural language; the compiler fills in the code.
+nAIce will introduce `#naice`: a semantic annotation processed at compile time. Write your intent in natural language; the compiler fills in the code. **Not implemented yet** — the snippets below describe the intended design.
 
 ```naice
 fn payment_system() {
@@ -83,11 +88,13 @@ fn add(a: Float, b: Float) -> Float { return a + b }
 #naice insert the other operations following this same pattern
 ```
 
-The compiler shows a diff before inserting any AI-generated code. You always decide.
+The compiler will show a diff before inserting any AI-generated code. You always decide.
 
 ---
 
-## Embedded Offline AI — naice-ai
+## Embedded Offline AI — naice-ai *(planned)*
+
+The CLI commands below are part of the roadmap; they are **not available** in the current binary.
 
 ```bash
 naice ai --start              # starts the AI module
@@ -123,15 +130,49 @@ The lexer accepts synonyms from every major language and normalizes with `naice 
 
 ## Interoperability
 
+### Works today
+
+**`use c.math` / `use c.stdio`** — catalog functions:
+
+| Module | Functions |
+|---|---|
+| `c.math` | `sqrt`, `sin`, `cos`, `tan`, `log`, `exp`, `fabs`, `floor`, `ceil`, `pow` |
+| `c.stdio` | `puts`, `putchar` |
+
+**`extern c fn`** — declare any C symbol and call it directly. Accepted types: `Int` (i64), `CInt` (C `int` / i32), `Float`, `String`, `void`. Use `--link <lib>` for extra libraries (repeatable). `Bool` is rejected in extern signatures (prefer `CInt`).
+
 ```naice
-use c.stdio          // C standard library — zero-cost C ABI
-use c.math           // libm functions
-use python.numpy     // NumPy, pandas, PyTorch via embedded CPython
-use rust.crypto      // Rust crates via C ABI
-use wasm.component   // Any WebAssembly component
+extern c fn strlen(s: String) -> Int
+
+fn main() {
+    let n = strlen("oi")
+    print("len = {n}")
+}
 ```
 
-No rewrites. No FFI boilerplate. The bridge is part of the language.
+**`use python.<module>`** — call Python functions that take and return numbers (e.g. `python.math.sqrt`):
+
+```naice
+use python.math
+
+fn main() {
+    let r = python.math.sqrt(9.0)
+    print("sqrt = {r}")
+}
+```
+
+### Current limitations
+
+- **Python:** numbers only; not supported on Windows yet; release binaries do not ship the Python bridge (build from source)
+- **Linker:** nAIce uses `clang` to produce the executable — `clang` must be installed
+- Dynamic interpolated strings (`"x={n}"`) as values (e.g. passed to `strlen`) are not supported yet — only inside `print(...)`
+- `[link]` in `naice.toml` is not implemented yet (use `--link` on the CLI)
+
+### Planned
+
+- Python objects (NumPy, pandas, …)
+- Rust, Go, Swift, and C++ via C ABI
+- WebAssembly
 
 ---
 
@@ -139,18 +180,23 @@ No rewrites. No FFI boilerplate. The bridge is part of the language.
 
 ```
 naice/
-├── naice-lexer/     # tokenizer with alias table
-├── naice-parser/    # parser ({}  no ;)
-├── naice-ast/       # AST with IntentNode for #naice
-├── naice-codegen/   # LLVM backend via inkwell
-├── naice-bridge/    # C ABI · Python/pyo3 · Wasm/wasmtime
-├── naice-ai/        # offline LLM runtime + LoRA adapter + LSP
-└── naice-cli/       # naice build · fmt · add · ai · idea
+├── crates/
+│   ├── naice-lexer/     # tokenizer with alias table
+│   ├── naice-parser/    # parser ({ }  no ;)
+│   ├── naice-ast/       # AST + diagnostics
+│   ├── naice-codegen/   # LLVM backend via inkwell
+│   ├── naice-bridge/    # C ABI catalog · Python/pyo3 (numbers)
+│   ├── naice-pkg/       # naice.toml + `naice add`
+│   └── naice-cli/       # naice build · run · fmt · add
+├── editors/vscode/      # TextMate grammar + VS Code extension
+└── examples/            # hello, calculadora, interop, extern_c, glance
 ```
+
+**Planned:** `naice-ai` (offline LLM), Wasm/wasmtime bridge
 
 **Compiler:** written in Rust  
 **Backend:** LLVM 19 (via inkwell)  
-**Package manager:** NPMX (`naice add <package>`, manifest: `naice.toml`)
+**Package manager:** NPMX (`naice add <package>`, manifest: `naice.toml`) — early MVP
 
 ---
 
@@ -161,14 +207,24 @@ naice/
 | Phase 0 | Philosophy, ZEN, spec | ✅ Done |
 | Phase 1 | Lexer + Parser + Hello World binary | ✅ Done |
 | Phase 2 | Full codegen: let, if, for, fn, arithmetic | ✅ Done |
-| Phase 3 | C ABI + Python interop | ✅ Done |
-| Phase 4 | NPMX + naice fmt + tooling | ⏳ Planned |
+| Phase 3 | C ABI + Python interop | 🔄 Partial (C ABI + `extern c` ✅, Python numbers only) |
+| Phase 4 | NPMX + `naice fmt` + tooling | ✅ Done (early MVP) |
 | Phase 5.5 | naice-ai embedded offline AI | ⏳ Planned |
 | Phase 6 | Distributed network (naice-network) | ⏳ Planned |
+| Releases | Prebuilt binaries + VS Code extension | ✅ Available |
 
 ---
 
 ## Quick Start
+
+### Option 1 — download a release binary
+
+1. Grab a build from [GitHub Releases](https://github.com/revdf/naice/releases)
+2. Install **clang** (required to link executables)
+3. On **macOS**, also install LLVM 19: `brew install llvm@19`
+4. Note: release binaries do **not** include the Python bridge — use Option 2 for `use python.*`
+
+### Option 2 — build from source
 
 ```bash
 # Prerequisites: rustc 1.75+, cargo, llvm-19-dev, python3-dev, clang
@@ -177,11 +233,13 @@ git clone https://github.com/revdf/naice
 cd naice
 cargo build --release
 
-# Compile your first nAIce program
-./target/release/naice build examples/hello.naice -o hello
-./hello
+./target/release/naice run examples/hello.naice
 # Hello, nAIce!
 ```
+
+### VS Code extension
+
+Install the `.vsix` from [`editors/vscode/`](editors/vscode/) (see that folder’s README for packaging steps) for `.naice` syntax highlighting.
 
 ---
 
