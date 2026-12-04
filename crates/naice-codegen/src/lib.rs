@@ -1546,6 +1546,19 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             return self.emit_compare(lv, op, rv);
         }
 
+        // String concatenation / reject mixed + 
+        if matches!(op, BinaryOp::Add)
+            && (matches!(lv.ty(), NaiceType::Str) || matches!(rv.ty(), NaiceType::Str))
+        {
+            return match (lv.ty(), rv.ty()) {
+                (NaiceType::Str, NaiceType::Str) => self.emit_str_concat(lv, rv),
+                _ => Err(CodegenError::new(
+                    "não é possível concatenar String com outro tipo — use interpolação \
+                     `\"{a}{b}\"`",
+                )),
+            };
+        }
+
         // Arithmetic: promote to float if either is float
         let use_float = matches!(lv.ty(), NaiceType::Float) || matches!(rv.ty(), NaiceType::Float);
         if use_float {
@@ -2095,6 +2108,106 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             false,
         );
         self.module.add_function("strcmp", ty, None)
+    }
+
+    fn ensure_strlen(&mut self) -> FunctionValue<'ctx> {
+        if let Some(f) = self.module.get_function("strlen") {
+            return f;
+        }
+        // size_t strlen(const char*) — model size_t as i64.
+        let ty = self
+            .i64()
+            .fn_type(&[BasicMetadataTypeEnum::from(self.ptr_ty())], false);
+        self.module.add_function("strlen", ty, None)
+    }
+
+    /// Null pointer → pointer to global `""` (safe for strlen / concat).
+    fn str_or_empty(
+        &mut self,
+        p: PointerValue<'ctx>,
+    ) -> Result<PointerValue<'ctx>, CodegenError> {
+        self.str_counter += 1;
+        let empty = self
+            .builder
+            .build_global_string_ptr("", &format!("empty.{}", self.str_counter))
+            .map_err(|e| CodegenError::new(e.to_string()))?
+            .as_pointer_value();
+        let is_null = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                self.builder
+                    .build_ptr_to_int(p, self.i64(), "p.i")
+                    .map_err(|e| CodegenError::new(e.to_string()))?,
+                self.i64().const_int(0, false),
+                "p.null",
+            )
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        self.builder
+            .build_select(is_null, empty, p, "str.or.empty")
+            .map_err(|e| CodegenError::new(e.to_string()))
+            .map(|v| v.into_pointer_value())
+    }
+
+    fn emit_str_concat(
+        &mut self,
+        left: NaiceValue<'ctx>,
+        right: NaiceValue<'ctx>,
+    ) -> Result<NaiceValue<'ctx>, CodegenError> {
+        let NaiceValue::Str(lp0) = left else {
+            return Err(CodegenError::new("concat espera String"));
+        };
+        let NaiceValue::Str(rp0) = right else {
+            return Err(CodegenError::new("concat espera String"));
+        };
+        let lp = self.str_or_empty(lp0)?;
+        let rp = self.str_or_empty(rp0)?;
+        let strlen = self.ensure_strlen();
+        let la = self
+            .builder
+            .build_call(strlen, &[lp.into()], "strlen.a")
+            .map_err(|e| CodegenError::new(e.to_string()))?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("strlen sem retorno"))?
+            .into_int_value();
+        let lb = self
+            .builder
+            .build_call(strlen, &[rp.into()], "strlen.b")
+            .map_err(|e| CodegenError::new(e.to_string()))?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| CodegenError::new("strlen sem retorno"))?
+            .into_int_value();
+        let sum = self
+            .builder
+            .build_int_add(la, lb, "cat.len")
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        let size = self
+            .builder
+            .build_int_add(sum, self.i64().const_int(1, false), "cat.size")
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        let buf = self.emit_str_alloc(size)?;
+        self.str_counter += 1;
+        let fmt = self
+            .builder
+            .build_global_string_ptr("%s%s", &format!("cat.fmt.{}", self.str_counter))
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        let snprintf = self.ensure_snprintf();
+        self.builder
+            .build_call(
+                snprintf,
+                &[
+                    buf.into(),
+                    size.into(),
+                    fmt.as_pointer_value().into(),
+                    lp.into(),
+                    rp.into(),
+                ],
+                "cat.snprintf",
+            )
+            .map_err(|e| CodegenError::new(e.to_string()))?;
+        Ok(NaiceValue::Str(buf))
     }
 
     /// Null-safe content equality: both null → equal; one null → unequal; else `strcmp == 0`.
