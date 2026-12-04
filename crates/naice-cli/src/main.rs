@@ -23,7 +23,7 @@ fn main() -> ExitCode {
         Some("build") => {
             let rest: Vec<String> = args.collect();
             match parse_build_args(&rest) {
-                Ok((file, out)) => cmd_build(&file, out.as_deref()),
+                Ok((file, out, link_libs)) => cmd_build(&file, out.as_deref(), &link_libs),
                 Err(msg) => {
                     eprintln!("{msg}");
                     ExitCode::FAILURE
@@ -31,14 +31,14 @@ fn main() -> ExitCode {
             }
         }
         Some("run") => {
-            let file = match args.next() {
-                Some(f) => PathBuf::from(f),
-                None => {
-                    eprintln!("uso: naice run <arquivo.naice>");
-                    return ExitCode::FAILURE;
+            let rest: Vec<String> = args.collect();
+            match parse_run_args(&rest) {
+                Ok((file, link_libs)) => cmd_run(&file, &link_libs),
+                Err(msg) => {
+                    eprintln!("{msg}");
+                    ExitCode::FAILURE
                 }
-            };
-            cmd_run(&file)
+            }
         }
         Some("fmt") => {
             let rest: Vec<String> = args.collect();
@@ -86,18 +86,26 @@ enum CompileError {
     Other(String),
 }
 
-fn parse_build_args(args: &[String]) -> Result<(PathBuf, Option<String>), String> {
+fn parse_build_args(args: &[String]) -> Result<(PathBuf, Option<String>, Vec<String>), String> {
     let mut input: Option<PathBuf> = None;
     let mut output: Option<String> = None;
+    let mut link_libs: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "-o" | "--output" => {
                 i += 1;
-                let path = args
-                    .get(i)
-                    .ok_or_else(|| "uso: naice build <arquivo.naice> [-o <saida>]".to_string())?;
+                let path = args.get(i).ok_or_else(|| {
+                    "uso: naice build <arquivo.naice> [-o <saida>] [--link <lib>]".to_string()
+                })?;
                 output = Some(path.clone());
+            }
+            "--link" => {
+                i += 1;
+                let lib = args.get(i).ok_or_else(|| {
+                    "uso: naice build <arquivo.naice> [--link <lib>]".to_string()
+                })?;
+                link_libs.push(lib.clone());
             }
             flag if flag.starts_with('-') => {
                 return Err(format!("opção desconhecida: {flag}"));
@@ -111,8 +119,40 @@ fn parse_build_args(args: &[String]) -> Result<(PathBuf, Option<String>), String
         }
         i += 1;
     }
-    let input = input.ok_or_else(|| "uso: naice build <arquivo.naice> [-o <saida>]".to_string())?;
-    Ok((input, output))
+    let input = input.ok_or_else(|| {
+        "uso: naice build <arquivo.naice> [-o <saida>] [--link <lib>]".to_string()
+    })?;
+    Ok((input, output, link_libs))
+}
+
+fn parse_run_args(args: &[String]) -> Result<(PathBuf, Vec<String>), String> {
+    let mut input: Option<PathBuf> = None;
+    let mut link_libs: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--link" => {
+                i += 1;
+                let lib = args
+                    .get(i)
+                    .ok_or_else(|| "uso: naice run <arquivo.naice> [--link <lib>]".to_string())?;
+                link_libs.push(lib.clone());
+            }
+            flag if flag.starts_with('-') => {
+                return Err(format!("opção desconhecida: {flag}"));
+            }
+            path => {
+                if input.is_some() {
+                    return Err("apenas um arquivo de entrada é aceito".into());
+                }
+                input = Some(PathBuf::from(path));
+            }
+        }
+        i += 1;
+    }
+    let input =
+        input.ok_or_else(|| "uso: naice run <arquivo.naice> [--link <lib>]".to_string())?;
+    Ok((input, link_libs))
 }
 
 fn parse_fmt_args(args: &[String]) -> Result<(PathBuf, bool), String> {
@@ -144,7 +184,11 @@ fn file_label(input: &Path) -> String {
         .to_string()
 }
 
-fn compile_program(input: &Path, output_stem: &Path) -> Result<CompileArtifacts, CompileError> {
+fn compile_program(
+    input: &Path,
+    output_stem: &Path,
+    link_libs: &[String],
+) -> Result<CompileArtifacts, CompileError> {
     if !input.exists() {
         return Err(CompileError::Other(format!(
             "arquivo não encontrado: {}",
@@ -176,7 +220,7 @@ fn compile_program(input: &Path, output_stem: &Path) -> Result<CompileArtifacts,
         .and_then(|s| s.to_str())
         .unwrap_or("naice_module");
 
-    match compile_to_executable(&program, module_name, output_stem) {
+    match compile_to_executable(&program, module_name, output_stem, link_libs) {
         Ok(artifacts) => Ok(artifacts),
         Err(err) => {
             err.to_diagnostic(&label, &source).emit();
@@ -192,9 +236,9 @@ fn report_compile_error(err: CompileError) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn cmd_build(input: &Path, maybe_out: Option<&str>) -> ExitCode {
+fn cmd_build(input: &Path, maybe_out: Option<&str>, link_libs: &[String]) -> ExitCode {
     let output_stem = resolve_output_stem(input, maybe_out);
-    match compile_program(input, &output_stem) {
+    match compile_program(input, &output_stem, link_libs) {
         Ok(artifacts) => {
             println!("compilado: {}", artifacts.binary_path.display());
             println!("IR LLVM:   {}", artifacts.ir_path.display());
@@ -205,7 +249,7 @@ fn cmd_build(input: &Path, maybe_out: Option<&str>) -> ExitCode {
     }
 }
 
-fn cmd_run(input: &Path) -> ExitCode {
+fn cmd_run(input: &Path, link_libs: &[String]) -> ExitCode {
     let stem = input
         .file_stem()
         .and_then(|s| s.to_str())
@@ -220,7 +264,7 @@ fn cmd_run(input: &Path) -> ExitCode {
             .unwrap_or(0)
     ));
 
-    let artifacts = match compile_program(input, &tmp_stem) {
+    let artifacts = match compile_program(input, &tmp_stem, link_libs) {
         Ok(a) => a,
         Err(err) => return report_compile_error(err),
     };
@@ -307,9 +351,10 @@ Uso:
   naice <comando> [opções]
 
 Comandos:
-  build <arquivo.naice> [-o <saida>]
+  build <arquivo.naice> [-o <saida>] [--link <lib>]…
                           Compilar para binário nativo (LLVM)
-  run <arquivo.naice>     Compilar e executar
+  run <arquivo.naice> [--link <lib>]…
+                          Compilar e executar
   fmt <arquivo.naice> [--inplace]
                           Normalizar sinônimos e indentação
   add <pacote>            Adicionar dependência ao naice.toml (NPMX)

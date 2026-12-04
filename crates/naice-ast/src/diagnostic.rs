@@ -1,4 +1,12 @@
 //! Structured compiler diagnostics for nAIce.
+//!
+//! Error codes in use:
+//! - `E001` — parse error
+//! - `E002` — undefined variable
+//! - `E003` — generic codegen error
+//! - `E004` — linker undefined symbol
+//! - `E005` — invalid type in `extern c`
+//! - `E006` — name collision (`fn` / `extern c fn`)
 
 /// A single compiler diagnostic ready to print to the user.
 #[derive(Debug, Clone, PartialEq, Eq)]

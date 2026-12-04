@@ -21,8 +21,8 @@ use inkwell::values::{
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate, OptimizationLevel};
 
 use naice_ast::{
-    BinaryOp, Block, Diagnostic, Expr, FnDecl, Item, Program, Stmt, StringPart, TypeExpr, UnaryOp,
-    UseDecl,
+    BinaryOp, Block, Diagnostic, Expr, ExternCDecl, FnDecl, Item, Program, Stmt, StringPart,
+    TypeExpr, UnaryOp, UseDecl,
 };
 
 #[derive(Debug)]
@@ -128,16 +128,33 @@ struct Variable<'ctx> {
 }
 
 /// Compile a nAIce [`Program`] to native binary via LLVM.
+///
+/// `link_libs` are extra libraries from the CLI (`--link`), merged with those
+/// collected from the C catalog (`link_lib`). `-lm` is always passed once.
 pub fn compile_to_executable(
     program: &Program,
     module_name: &str,
     output_stem: &Path,
+    link_libs: &[String],
 ) -> Result<CompileArtifacts, CodegenError> {
-    let (ir, uses_python) = emit_ir_and_object(program, module_name, output_stem)?;
+    let (ir, uses_python, catalog_libs) = emit_ir_and_object(program, module_name, output_stem)?;
     let ir_path = output_stem.with_extension("ll");
     let object_path = output_stem.with_extension("o");
     let binary_path = output_stem.to_path_buf();
-    link_with_clang(&object_path, &binary_path, uses_python)?;
+
+    let mut libs: HashSet<String> = HashSet::new();
+    for lib in catalog_libs {
+        libs.insert(lib);
+    }
+    for lib in link_libs {
+        libs.insert(lib.clone());
+    }
+    // `-lm` is always linked; avoid a duplicate `-lm` from catalog/CLI.
+    libs.remove("m");
+    let mut extra: Vec<String> = libs.into_iter().collect();
+    extra.sort();
+
+    link_with_clang(&object_path, &binary_path, uses_python, &extra)?;
     Ok(CompileArtifacts {
         ir,
         ir_path,
@@ -164,7 +181,7 @@ fn emit_ir_and_object(
     program: &Program,
     module_name: &str,
     output_stem: &Path,
-) -> Result<(String, bool), CodegenError> {
+) -> Result<(String, bool, HashSet<String>), CodegenError> {
     let context = Context::create();
     let module = context.create_module(module_name);
     let builder = context.create_builder();
@@ -175,13 +192,14 @@ fn emit_ir_and_object(
     }
 
     let uses_python = cg.uses_python;
+    let catalog_libs = cg.extra_link_libs.clone();
     let ir = module.print_to_string().to_string();
     let ir_path = output_stem.with_extension("ll");
     let object_path = output_stem.with_extension("o");
     std::fs::write(&ir_path, &ir)
         .map_err(|e| CodegenError::new(format!("falha ao escrever {}: {e}", ir_path.display())))?;
     write_object_file(&module, &object_path)?;
-    Ok((ir, uses_python))
+    Ok((ir, uses_python, catalog_libs))
 }
 
 fn write_object_file(module: &Module<'_>, object_path: &Path) -> Result<(), CodegenError> {
@@ -217,10 +235,14 @@ fn link_with_clang(
     object_path: &Path,
     binary_path: &Path,
     uses_python: bool,
+    extra_libs: &[String],
 ) -> Result<(), CodegenError> {
     let clang = std::env::var("CC").unwrap_or_else(|_| "clang".into());
     let mut cmd = Command::new(&clang);
     cmd.arg(object_path).arg("-o").arg(binary_path).arg("-lm");
+    for lib in extra_libs {
+        cmd.arg(format!("-l{lib}"));
+    }
 
     if uses_python {
         let lib_dir = find_naice_bridge_lib_dir()?;
@@ -235,11 +257,46 @@ fn link_with_clang(
         .map_err(|e| CodegenError::new(format!("falha ao executar {clang}: {e}")))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
+        if let Some(sym) = extract_undefined_symbol(&stderr) {
+            return Err(CodegenError {
+                message: format!(
+                    "símbolo `{sym}` não encontrado no link — tente `naice build --link <lib>` \
+                     (ex.: `--link m`)\n\n--- saída do linker ---\n{stderr}"
+                ),
+                code: "E004",
+                name: Some(sym),
+            });
+        }
         return Err(CodegenError::new(format!(
             "linkagem com {clang} falhou:\n{stderr}"
         )));
     }
     Ok(())
+}
+
+/// Best-effort parse of common linker diagnostics for a missing symbol.
+fn extract_undefined_symbol(stderr: &str) -> Option<String> {
+    for line in stderr.lines() {
+        // ld: undefined reference to `foo'
+        if let Some(rest) = line.split("undefined reference to ").nth(1) {
+            let sym = rest
+                .trim()
+                .trim_matches('`')
+                .trim_matches('\'')
+                .trim_matches('"');
+            if !sym.is_empty() {
+                return Some(sym.to_string());
+            }
+        }
+        // ld: undefined symbol: foo
+        if let Some(rest) = line.split("undefined symbol:").nth(1) {
+            let sym = rest.trim().trim_matches('`').trim_matches('\'').trim_matches('"');
+            if !sym.is_empty() {
+                return Some(sym.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// Localiza o diretório que contém `libnaice_bridge.so` (cdylib).
@@ -307,6 +364,10 @@ struct Codegen<'ctx, 'a> {
     py_runtime: Option<FunctionValue<'ctx>>,
     str_counter: usize,
     block_counter: usize,
+    /// Return BridgeType for `extern c fn` / catalog symbols registered for direct calls.
+    c_bridge_rets: HashMap<String, BridgeType>,
+    /// Extra linker libs from catalog `link_lib` (excluding the always-linked `m`).
+    extra_link_libs: HashSet<String>,
 }
 
 impl<'ctx, 'a> Codegen<'ctx, 'a> {
@@ -331,6 +392,8 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             py_runtime: None,
             str_counter: 0,
             block_counter: 0,
+            c_bridge_rets: HashMap::new(),
+            extra_link_libs: HashSet::new(),
         }
     }
 
@@ -391,18 +454,113 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                 self.register_use(u)?;
             }
         }
-        // Pass 1: declare nAIce functions.
+        // Pass 1: declare `extern c fn` (before user fns so collisions are detected).
+        for item in &program.items {
+            if let Item::ExternC(e) = item {
+                self.declare_extern_c(e)?;
+            }
+        }
+        // Pass 2: declare nAIce functions.
         for item in &program.items {
             if let Item::Fn(f) = item {
                 self.declare_function(f)?;
             }
         }
-        // Pass 2: emit bodies.
+        // Pass 3: emit bodies.
         for item in &program.items {
             if let Item::Fn(f) = item {
                 self.emit_function_body(f)?;
             }
         }
+        Ok(())
+    }
+
+    /// Map a type in an `extern c fn` signature to a [`BridgeType`].
+    fn map_extern_bridge_type(ty: &TypeExpr) -> Result<BridgeType, CodegenError> {
+        match ty {
+            TypeExpr::Named(name) => match name.as_str() {
+                "Int" | "int" | "i64" => Ok(BridgeType::Int),
+                "CInt" => Ok(BridgeType::CInt),
+                "Float" | "float" | "f64" | "double" => Ok(BridgeType::Float),
+                "String" | "str" | "string" => Ok(BridgeType::Str),
+                "void" => Ok(BridgeType::Void),
+                "Bool" | "bool" => Err(CodegenError {
+                    message: "Bool não é aceito em `extern c` — o `_Bool` do C tem 1 byte; \
+                              use `CInt` (int do C) para valores booleanos"
+                        .into(),
+                    code: "E005",
+                    name: Some(name.clone()),
+                }),
+                // i32 is the same lexer token as i64 — steer users to CInt.
+                "i32" => Err(CodegenError {
+                    message: "em `extern c`, use `CInt` para o int do C (i32) ou `Int` para i64; \
+                              o lexer não distingue `i32` de `i64`"
+                        .into(),
+                    code: "E005",
+                    name: Some(name.clone()),
+                }),
+                other => Err(CodegenError {
+                    message: format!(
+                        "tipo `{other}` não é aceito em `extern c` — use Int, CInt, Float, \
+                         String ou void"
+                    ),
+                    code: "E005",
+                    name: Some(other.to_string()),
+                }),
+            },
+            TypeExpr::Generic { name, .. } => Err(CodegenError {
+                message: format!(
+                    "tipo genérico `{name}` não é aceito em `extern c` — use Int, CInt, Float, \
+                     String ou void"
+                ),
+                code: "E005",
+                name: Some(name.clone()),
+            }),
+        }
+    }
+
+    fn declare_extern_c(&mut self, decl: &ExternCDecl) -> Result<(), CodegenError> {
+        if self.functions.contains_key(&decl.name) {
+            return Err(CodegenError {
+                message: format!(
+                    "nome `{}` já declarado — colisão entre `extern c fn` e outra declaração",
+                    decl.name
+                ),
+                code: "E006",
+                name: Some(decl.name.clone()),
+            });
+        }
+
+        let mut params: Vec<BridgeType> = Vec::with_capacity(decl.params.len());
+        for p in &decl.params {
+            let bt = Self::map_extern_bridge_type(&p.ty)?;
+            if bt == BridgeType::Void {
+                return Err(CodegenError {
+                    message: "parâmetro `void` inválido em `extern c fn`".into(),
+                    code: "E005",
+                    name: Some(p.name.clone()),
+                });
+            }
+            params.push(bt);
+        }
+
+        let ret = match &decl.return_type {
+            None => BridgeType::Void,
+            Some(TypeExpr::Named(n)) if n == "void" => BridgeType::Void,
+            Some(ty) => Self::map_extern_bridge_type(ty)?,
+        };
+
+        let function = self.ensure_c_symbol(&decl.name, &params, ret)?;
+        self.functions.insert(decl.name.clone(), function);
+        self.c_bridge_rets.insert(decl.name.clone(), ret);
+        // nAIce-side return for calls: CInt widens to Int.
+        let naice_ret = match ret {
+            BridgeType::Void => None,
+            BridgeType::CInt | BridgeType::Int => Some(NaiceType::Int),
+            BridgeType::Float => Some(NaiceType::Float),
+            BridgeType::Str => Some(NaiceType::Str),
+        };
+        self.fn_returns.insert(decl.name.clone(), naice_ret);
         Ok(())
     }
 
@@ -501,9 +659,12 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
         }
     }
 
-    fn bridge_fn_type(&self, spec: &CFunction) -> Result<FunctionType<'ctx>, CodegenError> {
-        let params: Result<Vec<_>, _> = spec
-            .params
+    fn bridge_fn_type(
+        &self,
+        params: &[BridgeType],
+        ret: BridgeType,
+    ) -> Result<FunctionType<'ctx>, CodegenError> {
+        let llvm_params: Result<Vec<_>, _> = params
             .iter()
             .map(|p| {
                 self.bridge_llvm_type(*p)
@@ -511,19 +672,38 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
                     .ok_or_else(|| CodegenError::new("parâmetro void inválido"))
             })
             .collect();
-        let params = params?;
-        Ok(match self.bridge_llvm_type(spec.ret) {
-            Some(ret) => ret.fn_type(&params, false),
-            None => self.context.void_type().fn_type(&params, false),
+        let llvm_params = llvm_params?;
+        Ok(match self.bridge_llvm_type(ret) {
+            Some(r) => r.fn_type(&llvm_params, false),
+            None => self.context.void_type().fn_type(&llvm_params, false),
         })
     }
 
-    fn ensure_c_extern(&mut self, spec: &CFunction) -> Result<FunctionValue<'ctx>, CodegenError> {
-        if let Some(existing) = self.module.get_function(spec.c_name) {
+    fn record_link_lib(&mut self, lib: Option<&str>) {
+        if let Some(lib) = lib {
+            // `-lm` is always passed by the linker driver; skip duplicates.
+            if lib != "m" {
+                self.extra_link_libs.insert(lib.to_string());
+            }
+        }
+    }
+
+    fn ensure_c_symbol(
+        &mut self,
+        c_name: &str,
+        params: &[BridgeType],
+        ret: BridgeType,
+    ) -> Result<FunctionValue<'ctx>, CodegenError> {
+        if let Some(existing) = self.module.get_function(c_name) {
             return Ok(existing);
         }
-        let fn_ty = self.bridge_fn_type(spec)?;
-        Ok(self.module.add_function(spec.c_name, fn_ty, None))
+        let fn_ty = self.bridge_fn_type(params, ret)?;
+        Ok(self.module.add_function(c_name, fn_ty, None))
+    }
+
+    fn ensure_c_extern(&mut self, spec: &CFunction) -> Result<FunctionValue<'ctx>, CodegenError> {
+        self.record_link_lib(spec.link_lib);
+        self.ensure_c_symbol(spec.c_name, spec.params, spec.ret)
     }
 
     fn emit_c_call(
@@ -744,6 +924,17 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
     }
 
     fn declare_function(&mut self, decl: &FnDecl) -> Result<(), CodegenError> {
+        if self.functions.contains_key(&decl.name) {
+            return Err(CodegenError {
+                message: format!(
+                    "nome `{}` já declarado — colisão entre `fn` e `extern c fn`",
+                    decl.name
+                ),
+                code: "E006",
+                name: Some(decl.name.clone()),
+            });
+        }
+
         let is_main = decl.name == "main";
         let ret_naice = match &decl.return_type {
             None => None,
@@ -1494,6 +1685,43 @@ impl<'ctx, 'a> Codegen<'ctx, 'a> {
             .build_call(function, &call_args, "call")
             .map_err(|e| CodegenError::new(e.to_string()))?;
 
+        // `extern c fn` may return CInt (i32) — widen to nAIce Int.
+        if let Some(bt) = self.c_bridge_rets.get(name).copied() {
+            return match bt {
+                BridgeType::Void => Ok(NaiceValue::Int(self.i64().const_int(0, false))),
+                BridgeType::Float => Ok(NaiceValue::Float(
+                    call.try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| CodegenError::new("retorno Float esperado"))?
+                        .into_float_value(),
+                )),
+                BridgeType::Int => Ok(NaiceValue::Int(
+                    call.try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| CodegenError::new("retorno Int esperado"))?
+                        .into_int_value(),
+                )),
+                BridgeType::CInt => {
+                    let v = call
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| CodegenError::new("retorno CInt esperado"))?
+                        .into_int_value();
+                    let wide = self
+                        .builder
+                        .build_int_s_extend(v, self.i64(), "cint.i64")
+                        .map_err(|e| CodegenError::new(e.to_string()))?;
+                    Ok(NaiceValue::Int(wide))
+                }
+                BridgeType::Str => Ok(NaiceValue::Str(
+                    call.try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| CodegenError::new("retorno String esperado"))?
+                        .into_pointer_value(),
+                )),
+            };
+        }
+
         match self.fn_returns.get(name).copied().flatten() {
             None => Ok(NaiceValue::Int(self.i64().const_int(0, false))),
             Some(NaiceType::Int) => Ok(NaiceValue::Int(
@@ -2008,5 +2236,110 @@ mod tests {
             }
         "#);
         assert!(out.contains("naice_py_call_nf64"), "{out}");
+    }
+
+    #[test]
+    fn codegen_extern_c_fn_declares() {
+        let out = ir(r#"
+            extern c fn strlen(s: String) -> Int
+            extern c fn abs(x: CInt) -> CInt
+            fn main() {
+                let n = strlen("oi")
+                let a = abs(0 - 5)
+                print("{n}")
+                print("{a}")
+            }
+        "#);
+        assert!(
+            out.contains("declare i64 @strlen(ptr)") || out.contains("declare i64 @strlen("),
+            "{out}"
+        );
+        assert!(
+            out.contains("declare i32 @abs(i32)") || out.contains("declare i32 @abs("),
+            "{out}"
+        );
+        assert!(out.contains("call i64 @strlen"), "{out}");
+        assert!(out.contains("call i32 @abs"), "{out}");
+    }
+
+    #[test]
+    fn codegen_extern_rejects_bool() {
+        let program = parse_source(
+            r#"
+            extern c fn flag(x: Bool) -> Bool
+            fn main() {}
+        "#,
+        )
+        .expect("parse");
+        let err = emit_ir(&program, "test").expect_err("Bool em extern");
+        assert!(
+            err.message.contains("Bool") && err.message.contains("CInt"),
+            "{err}"
+        );
+        assert_eq!(err.code, "E005");
+    }
+
+    #[test]
+    fn codegen_extern_fn_name_collision() {
+        let program = parse_source(
+            r#"
+            extern c fn strlen(s: String) -> Int
+            fn strlen(s: String) -> Int {
+                return 0
+            }
+            fn main() {}
+        "#,
+        )
+        .expect("parse");
+        let err = emit_ir(&program, "test").expect_err("colisão");
+        assert!(err.message.contains("colisão") || err.message.contains("já declarado"), "{err}");
+        assert_eq!(err.code, "E006");
+    }
+
+    #[test]
+    fn codegen_fn_extern_name_collision_reverse() {
+        let program = parse_source(
+            r#"
+            fn strlen(s: String) -> Int {
+                return 0
+            }
+            extern c fn strlen(s: String) -> Int
+            fn main() {}
+        "#,
+        )
+        .expect("parse");
+        let err = emit_ir(&program, "test").expect_err("colisão");
+        assert!(err.message.contains("colisão") || err.message.contains("já declarado"), "{err}");
+        assert_eq!(err.code, "E006");
+    }
+
+    #[test]
+    fn string_literals_are_nul_terminated_in_ir() {
+        // build_global_string_ptr emits a NUL-terminated constant (needed for C strlen).
+        let out = ir(r#"
+            fn main() {
+                let s = "oi"
+                print(s)
+            }
+        "#);
+        assert!(
+            out.contains("c\"oi\\00\"") || out.contains("\\00"),
+            "literal deve terminar em \\0 no IR:\n{out}"
+        );
+    }
+
+    #[test]
+    fn text_only_interpolated_string_is_nul_terminated() {
+        let out = ir(r#"
+            fn main() {
+                let s = "x=1"
+                print(s)
+            }
+        "#);
+        // Text-only interpolated strings lower to the same String path.
+        assert!(
+            out.contains("\\00"),
+            "string deve terminar em \\0 no IR:\n{out}"
+        );
     }
 }
