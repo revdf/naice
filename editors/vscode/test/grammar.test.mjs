@@ -238,8 +238,16 @@ async function main() {
     "scope contém support.function.builtin"
   );
 
-  if (results.length !== 21) {
-    console.error(`internal error: expected 21 checks, got ${results.length}`);
+  check(
+    "extern é keyword.other.extern",
+    "extern c fn strlen(s: String) -> Int",
+    "extern",
+    (s) => hasScope(s, "keyword.other.extern"),
+    "scope contém keyword.other.extern"
+  );
+
+  if (results.length !== 22) {
+    console.error(`internal error: expected 22 checks, got ${results.length}`);
     process.exit(1);
   }
 

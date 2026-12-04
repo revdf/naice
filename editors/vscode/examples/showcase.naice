@@ -7,6 +7,9 @@ use python.math as pm
 import rust.crypto
 include wasm.component
 
+extern c fn strlen(s: String) -> Int
+extern c fn abs(x: CInt) -> CInt
+
 fn somar(a: Int, b: Int) -> Int {
     return a + b
 }

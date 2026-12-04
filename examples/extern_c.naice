@@ -1,0 +1,16 @@
+// Fase 2 — extern c fn (ABI C direto)
+
+extern c fn strlen(s: String) -> Int
+extern c fn abs(x: CInt) -> CInt
+extern c fn atoi(s: String) -> CInt
+
+fn main() {
+    let n = strlen("oi")
+    print("strlen(\"oi\") = {n}")
+
+    let a = abs(-42)
+    print("abs(-42) = {a}")
+
+    let v = atoi("123")
+    print("atoi(\"123\") = {v}")
+}

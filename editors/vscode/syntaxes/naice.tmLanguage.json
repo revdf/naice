@@ -5,6 +5,7 @@
   "patterns": [
     { "include": "#comments" },
     { "include": "#strings" },
+    { "include": "#extern-declaration" },
     { "include": "#function-declaration" },
     { "include": "#use-statement" },
     { "include": "#keywords" },
@@ -54,6 +55,33 @@
           "patterns": [
             { "include": "$self" }
           ]
+        }
+      ]
+    },
+    "extern-declaration": {
+      "name": "meta.extern.naice",
+      "begin": "\\b(extern)\\s+(c)\\s+(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(",
+      "beginCaptures": {
+        "1": { "name": "keyword.other.extern.naice" },
+        "2": { "name": "entity.name.namespace.naice" },
+        "3": { "name": "storage.type.function.naice" },
+        "4": { "name": "entity.name.function.naice" }
+      },
+      "end": "\\)",
+      "patterns": [
+        {
+          "match": "([A-Za-z_][A-Za-z0-9_]*)\\s*(:)",
+          "captures": {
+            "1": { "name": "variable.parameter.naice" },
+            "2": { "name": "punctuation.separator.colon.naice" }
+          }
+        },
+        { "include": "#types" },
+        { "include": "#user-type-name" },
+        { "include": "#generic-brackets" },
+        {
+          "match": ",",
+          "name": "punctuation.separator.comma.naice"
         }
       ]
     },
@@ -107,6 +135,10 @@
     "keywords": {
       "patterns": [
         {
+          "name": "keyword.other.extern.naice",
+          "match": "\\bextern\\b"
+        },
+        {
           "name": "storage.type.function.naice",
           "match": "\\b(fn|def|func|function)\\b"
         },
@@ -138,7 +170,7 @@
     },
     "types": {
       "name": "support.type.naice",
-      "match": "\\b(String|str|string|Int|int|i32|i64|Float|float|double|f64|Bool|bool|List|list|Vec|vector)\\b"
+      "match": "\\b(String|str|string|Int|int|i32|i64|CInt|Float|float|double|f64|Bool|bool|List|list|Vec|vector)\\b"
     },
     "booleans": {
       "name": "constant.language.boolean.naice",
@@ -149,7 +181,7 @@
       "match": "\\b(none|None|null|nil)\\b"
     },
     "function-call": {
-      "match": "\\b(?!fn|def|func|function|let|var|mut|const|use|import|include|as|return|if|else|for|in|while|and|or|not|print|println|printf|true|True|false|False|none|None|null|nil|void|String|str|string|Int|int|i32|i64|Float|float|double|f64|Bool|bool|List|list|Vec|vector)([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+      "match": "\\b(?!fn|def|func|function|extern|let|var|mut|const|use|import|include|as|return|if|else|for|in|while|and|or|not|print|println|printf|true|True|false|False|none|None|null|nil|void|String|str|string|Int|int|i32|i64|CInt|Float|float|double|f64|Bool|bool|List|list|Vec|vector)([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
       "captures": {
         "1": { "name": "entity.name.function.call.naice" }
       }
