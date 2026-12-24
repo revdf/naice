@@ -61,7 +61,7 @@ dependencies = [
 [[package]]
 name = "inkwell"
 version = "0.11.0"
-source = "git+https://github.com/TheDan64/inkwell?branch=master#52c6aea637fcd912864929e1c5d80094bf45b065"
+source = "git+https://github.com/TheDan64/inkwell?branch=master#7ffe77424dfa218a80798effd482105153a26eb9"
 dependencies = [
  "bitflags",
  "inkwell_internals",
@@ -73,7 +73,7 @@ dependencies = [
 [[package]]
 name = "inkwell_internals"
 version = "0.16.0"
-source = "git+https://github.com/TheDan64/inkwell?branch=master#52c6aea637fcd912864929e1c5d80094bf45b065"
+source = "git+https://github.com/TheDan64/inkwell?branch=master#7ffe77424dfa218a80798effd482105153a26eb9"
 dependencies = [
  "proc-macro2",
  "quote",
