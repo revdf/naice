@@ -61,7 +61,7 @@ dependencies = [
 [[package]]
 name = "inkwell"
 version = "0.11.0"
-source = "git+https://github.com/TheDan64/inkwell?branch=master#52c6aea637fcd912864929e1c5d80094bf45b065"
+source = "git+https://github.com/TheDan64/inkwell?branch=master#2113bf8d7e013cbe03105e51dbf0d56d8e2820ab"
 dependencies = [
  "bitflags",
  "inkwell_internals",
@@ -73,7 +73,7 @@ dependencies = [
 [[package]]
 name = "inkwell_internals"
 version = "0.16.0"
-source = "git+https://github.com/TheDan64/inkwell?branch=master#52c6aea637fcd912864929e1c5d80094bf45b065"
+source = "git+https://github.com/TheDan64/inkwell?branch=master#2113bf8d7e013cbe03105e51dbf0d56d8e2820ab"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -94,9 +94,9 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "llvm-sys"
-version = "191.1.1"
+version = "191.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50201c30aee9d8176a1b1c3431f4b610333fe78d69474804e5f1d6d00d78681e"
+checksum = "624da35021e256e2077c08d82bdc57322c91295c59be9f11dcbfe908164c5414"
 dependencies = [
  "anyhow",
  "cc",
